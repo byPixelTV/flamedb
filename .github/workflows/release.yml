@@ -365,6 +365,7 @@ jobs:
     if: needs.prepare.outputs.is_release == 'true'
     needs: [prepare, release]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       id-token: write
@@ -408,10 +409,11 @@ jobs:
             printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
             npm publish "$artifact" --access public --tag latest
           fi
-          for delay in 0 2 4 8 16 32; do
+          delays=(0 5 10 20 30 60 60 60 60 60 60 60 60 60 60)
+          for delay in "${delays[@]}"; do
             sleep "$delay"
-            published=$(npm view "flamedb-typescript-sdk@$VERSION" dist.integrity --prefer-online 2>/dev/null || true)
-            latest=$(npm view flamedb-typescript-sdk@latest version --prefer-online 2>/dev/null || true)
+            published=$(npm view "flamedb-typescript-sdk@$VERSION" dist.integrity --prefer-online --fetch-retries=0 2>/dev/null || true)
+            latest=$(npm view flamedb-typescript-sdk@latest version --prefer-online --fetch-retries=0 2>/dev/null || true)
             if [[ "$published" == "$expected" && "$latest" == "$VERSION" ]]; then
               exit 0
             fi
