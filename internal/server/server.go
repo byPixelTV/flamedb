@@ -927,6 +927,10 @@ func (s *Server) listMetrics(q *query.Query, line string) ([]string, error) {
 		seen[key] = true
 	}
 	if !q.ForceLocal {
+		// Match at the coordinator so older peers can still supply metric names.
+		if q.MetricMatcher != nil {
+			line = "METRICS"
+		}
 		for _, node := range s.cluster.GetAllNodes() {
 			if node.ID == s.cluster.Self.ID {
 				continue
@@ -954,7 +958,9 @@ func (s *Server) listMetrics(q *query.Query, line string) ([]string, error) {
 	}
 	out := make([]string, 0, len(seen))
 	for key := range seen {
-		out = append(out, key)
+		if q.MetricMatcher == nil || q.MetricMatcher.MatchString(key) {
+			out = append(out, key)
+		}
 	}
 	sort.Strings(out)
 	return out, nil

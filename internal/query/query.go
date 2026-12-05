@@ -2,6 +2,7 @@ package query
 
 import (
 	"encoding/json"
+	"regexp"
 	"time"
 
 	"github.com/byPixelTV/flamedb/internal/storage"
@@ -36,6 +37,11 @@ const (
 )
 
 type Query struct {
+	// MetricMatcher applies only to METRICS discovery.
+	MetricMatcher   *regexp.Regexp
+	SyncLeaderboard bool
+	LegacyEntityTag string
+
 	EntityID    string
 	Radius      int
 	DryRun      bool
@@ -82,6 +88,8 @@ type DeleteResult struct {
 	DryRun             bool  `json:"dry_run"`
 	Events             int64 `json:"events"`
 	LeaderboardEntries int64 `json:"leaderboard_entries"`
+	ScoresAdjusted     int64 `json:"scores_adjusted,omitempty"`
+	UnmappedEvents     int64 `json:"unmapped_events,omitempty"`
 }
 
 type Result struct {

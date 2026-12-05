@@ -3,10 +3,24 @@ package storage
 import "encoding/json"
 
 type Event struct {
-	Timestamp int64             // unix nano
-	Metric    string            // z.b. "kills", "player_count", "tps"
-	Value     float64           // value of the metric, z.b. 5.0 for "kills", 20.0 for "player_count", 19.8 for "tps"
-	Tags      map[string]string // z.b. {"player": "pixel", "region": "eu"}
+	Timestamp   int64             // unix nano
+	Metric      string            // z.b. "kills", "player_count", "tps"
+	Value       float64           // value of the metric, z.b. 5.0 for "kills", 20.0 for "player_count", 19.8 for "tps"
+	Tags        map[string]string // z.b. {"player": "pixel", "region": "eu"}
+	Leaderboard *EventLeaderboard `json:"-"`
+}
+
+// EventLeaderboard records the contribution made by the original write.
+// A nil pointer denotes an old record. An empty target map denotes a write
+// that did not touch a leaderboard.
+type EventLeaderboard struct {
+	Value   float64
+	Targets map[string]LeaderboardTarget
+}
+
+type LeaderboardTarget struct {
+	Entity     string
+	Generation uint64
 }
 
 // MarshalJSON retains every legacy field and adds the lowercase aliases used by

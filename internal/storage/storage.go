@@ -365,10 +365,11 @@ func (s *Storage) ExportLeaderboard(metric string) ([]RawKV, error) {
 	prefixes := [][]byte{
 		[]byte("lb:" + metric + ":"),
 		[]byte("lb-entity:" + metric + ":"),
+		[]byte(keyspace.ScoreHistoryPrefix + metric + ":"),
 	}
 
 	for _, prefix := range prefixes {
-		upper := append(append([]byte{}, prefix...), 0xFF)
+		upper := append(append([]byte{}, prefix[:len(prefix)-1]...), ';')
 		iter, err := s.db.NewIter(&pebble.IterOptions{
 			LowerBound: prefix,
 			UpperBound: upper,
@@ -391,7 +392,7 @@ func (s *Storage) ExportLeaderboard(metric string) ([]RawKV, error) {
 	}
 	// Named boards use an escaped metric component. Include them when moving
 	// the owning metric to another cluster node.
-	for _, kind := range []string{"lb:", "lb-entity:"} {
+	for _, kind := range []string{"lb:", "lb-entity:", keyspace.ScoreHistoryPrefix} {
 		prefix := []byte(kind + "\x1f")
 		iter, err := s.db.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: append(append([]byte{}, prefix...), 0xFF)})
 		if err != nil {
@@ -536,12 +537,12 @@ func (s *Storage) StageDeleteRange(batch *pebble.Batch, metric string, from, to 
 // StageDeleteWhere stages matching events and all their secondary indexes atomically.
 // Tags use exact AND matching. The interval is [from, to).
 func (s *Storage) StageDeleteWhere(batch *pebble.Batch, metric string, from, to int64, where map[string]string) error {
-	_, err := s.ScanDeleteWhere(batch, metric, from, to, where)
+	_, err := s.ScanDeleteWhere(batch, metric, from, to, where, nil)
 	return err
 }
 
 // ScanDeleteWhere counts matching events, staging deletions only when batch is non-nil.
-func (s *Storage) ScanDeleteWhere(batch *pebble.Batch, metric string, from, to int64, where map[string]string) (int64, error) {
+func (s *Storage) ScanDeleteWhere(batch *pebble.Batch, metric string, from, to int64, where map[string]string, visit func(Event) error) (int64, error) {
 	var count int64
 	lower, upper := eventKey(metric, from), eventKey(metric, to)
 	indexed := len(where) > 0
@@ -587,6 +588,11 @@ func (s *Storage) ScanDeleteWhere(batch *pebble.Batch, metric string, from, to i
 			continue
 		}
 		count++
+		if visit != nil {
+			if err := visit(e); err != nil {
+				return 0, err
+			}
+		}
 		if batch == nil {
 			continue
 		}

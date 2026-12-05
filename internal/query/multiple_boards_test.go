@@ -48,7 +48,8 @@ func TestMultipleLeaderboardsPerWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(data.Leaderboard) != 8 {
+	// Each of the four rows exports its sort key, entity key and history.
+	if len(data.Leaderboard) != 12 {
 		t.Fatalf("exported leaderboard keys: %d", len(data.Leaderboard))
 	}
 	copyStore, err := storage.Open(t.TempDir(), "none")

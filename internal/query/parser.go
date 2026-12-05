@@ -3,6 +3,8 @@ package query
 import (
 	"fmt"
 	"math"
+	"regexp"
+	"regexp/syntax"
 	"strconv"
 	"strings"
 	"time"
@@ -56,7 +58,16 @@ func Parse(input string) (result *Query, err error) {
 	case "METRICS":
 		q.Type = QueryTypeMetrics
 		i := 1
-		if i < len(tokens) && strings.EqualFold(tokens[i], "WHERE") {
+		if i < len(tokens) && strings.EqualFold(tokens[i], "MATCH") {
+			if i+2 >= len(tokens) {
+				return nil, fmt.Errorf("invalid metric pattern: expected MATCH GLOB or MATCH REGEX followed by a quoted pattern")
+			}
+			q.MetricMatcher, err = parseMetricMatcher(tokens[i+1], tokens[i+2])
+			if err != nil {
+				return nil, err
+			}
+			i += 3
+		} else if i < len(tokens) && strings.EqualFold(tokens[i], "WHERE") {
 			i++
 			for {
 				if i+2 >= len(tokens) || tokens[i+1] != "=" {
@@ -350,6 +361,18 @@ func Parse(input string) (result *Query, err error) {
 			case "RESET":
 				q.ResetMetric = true
 				i++
+			case "SYNC_LEADERBOARD":
+				q.SyncLeaderboard = true
+				i++
+			case "LEGACY_ENTITY_TAG":
+				if i+1 >= len(tokens) {
+					return nil, fmt.Errorf("missing legacy leaderboard entity tag")
+				}
+				q.LegacyEntityTag = tokenValue(tokens[i+1])
+				if q.LegacyEntityTag == "" || strings.ContainsAny(q.LegacyEntityTag, "=\" \t\r\n\x00\x1f") {
+					return nil, fmt.Errorf("invalid legacy leaderboard entity tag")
+				}
+				i += 2
 			case "QUORUM":
 				q.Quorum = true
 				i++
@@ -580,6 +603,30 @@ func Parse(input string) (result *Query, err error) {
 	return q, nil
 }
 
+func parseMetricMatcher(mode, token string) (*regexp.Regexp, error) {
+	pattern, err := strconv.Unquote(token)
+	if err != nil || len(pattern) == 0 || len(pattern) > 2048 {
+		return nil, fmt.Errorf("invalid metric pattern: use a quoted pattern of 1 to 2048 bytes")
+	}
+	switch strings.ToUpper(mode) {
+	case "GLOB":
+		pattern = strings.NewReplacer(`\*`, ".*", `\?`, ".").Replace(regexp.QuoteMeta(pattern))
+	case "REGEX":
+		parsed, err := syntax.Parse(pattern, syntax.Perl)
+		if err != nil {
+			return nil, fmt.Errorf("invalid metric pattern: %w", err)
+		}
+		pattern = parsed.String()
+	default:
+		return nil, fmt.Errorf("invalid metric pattern: expected GLOB or REGEX")
+	}
+	matcher, err := regexp.Compile(`\A(?:` + pattern + `)\z`)
+	if err != nil {
+		return nil, fmt.Errorf("invalid metric pattern: %w", err)
+	}
+	return matcher, nil
+}
+
 func ParseWriteBatch(lines []string) ([]*Query, []BatchItemError) {
 	queries := make([]*Query, 0, len(lines))
 	var errors []BatchItemError
@@ -760,6 +807,12 @@ func validateQuery(q *Query) error {
 	}
 	if q.ResetMetric && (len(q.Where) > 0 || q.UpdateLB || len(q.LBEntities) > 0 || q.From != 0 || q.To != 0) {
 		return fmt.Errorf("RESET cannot be combined with event or leaderboard selectors")
+	}
+	if q.SyncLeaderboard && (q.ResetMetric || q.UpdateLB || len(q.LBEntities) > 0) {
+		return fmt.Errorf("SYNC_LEADERBOARD requires an event deletion without RESET or explicit board targets")
+	}
+	if q.LegacyEntityTag != "" && !q.SyncLeaderboard {
+		return fmt.Errorf("LEGACY_ENTITY_TAG requires SYNC_LEADERBOARD")
 	}
 	for board, entity := range q.LBEntities {
 		if board == "" || strings.ContainsAny(board, ":=\" \t\x1f") || entity == "" {

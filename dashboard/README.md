@@ -48,8 +48,9 @@ Use an HTTPS reverse proxy for remote browser access and set `ORIGIN` to the pub
 ## Data operations
 
 - **Read.** Discover metrics and populated named boards, page through events and scores, and filter events by an exact tag and a UTC time interval.
-- **Edit.** Add raw events and edit their values at the original timestamp. Raw event changes preserve all-time scores. Use the Leaderboard tab to set or remove a score on the default or a named board.
-- **Delete.** Delete an individual event or preview a filtered deletion. **Reset metric** previews the removal of its raw event history and all-time entries on every board. Confirm by typing the metric name. Counts reflect the data visible when the preview ran, and a reset applies to data present when FlameDB executes it. Future writes can recreate the metric.
+- **Edit.** Add raw events and edit their values at the original timestamp. Editing a value preserves the original all-time score contribution. Use the Leaderboard tab to set or remove a score on the default or a named board.
+- **Delete.** Deleting an individual event or a filtered selection also removes its active contributions from the default and named leaderboards. An absolute score set later supersedes earlier contributions. For older events without recorded targets, enter the tag used for entity IDs in the default leaderboard, such as `player` for CraftAttack player stats. The dashboard reports older events whose board association remains unknown. **Reset metric** previews the removal of all history and all-time entries on every board. Confirm by typing the metric name. Counts reflect the data visible during preview and may change before confirmation. Future writes can recreate the metric.
+- **Bulk reset.** In the sidebar, open **Bulk reset** and enter a wildcard such as `craftattack:*` or a Go regular expression such as `craftattack:(kills|deaths)`. Both modes match the entire metric name. The preview lists every target and its counts. Type the pattern to confirm. FlameDB resets only the listed metrics, and the dashboard reports any operations it could not confirm. Bulk discovery requires `METRICS MATCH` support on the connected server.
 
 ## Verification
 

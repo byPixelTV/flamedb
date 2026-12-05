@@ -136,6 +136,8 @@ test('real Bun dashboard enforces API key roles and manages events, boards and m
   expect(await client.getScore(metric, 'Alex')).toBe(5);
 
   expect((await action('deleteEvent', { metric, timestamp: String(stamp) }, operator)).type).toBe('success');
+  expect(await client.getScore(metric, 'Alex')).toBe(null);
+  expect(await client.getScore(metric, 'Alex', { board: 'season' })).toBe(null);
   rows = (await client.get(metric, { where: { player: 'Alex' } })).events!;
   expect(rows.map((item) => item.timestampNs)).toEqual([stamp + 1n]);
   expect((await action('addEvent', { metric, value: '7', tags: 'player=Sam\nregion=eu' }, operator)).type).toBe('success');
@@ -148,7 +150,7 @@ test('real Bun dashboard enforces API key roles and manages events, boards and m
   expect(emptyFilter.status).toBe(400);
   const filtered = await post('preview', { metric, scope: 'events', tag: 'player', match: 'Sam' }, operator);
   const filteredPage = await filtered.text();
-  expect(filteredPage).toContain('1 events · 0 leaderboard entries');
+  expect(filteredPage).toContain('1 events · 0 leaderboard scores affected');
   const filterToken = /name="token" value="([a-f0-9-]+)"/.exec(filteredPage)?.[1];
   expect(filterToken).toBeTruthy();
   expect((await action('confirm', { token: filterToken!, confirmation: metric }, operator)).type).toBe('success');
@@ -156,7 +158,7 @@ test('real Bun dashboard enforces API key roles and manages events, boards and m
 
   const preview = await post('preview', { metric, scope: 'metric' }, operator);
   const previewPage = await preview.text();
-  expect(previewPage).toContain('1 events · 2 leaderboard entries');
+  expect(previewPage).toContain('1 events · 0 leaderboard entries');
   expect((await client.get(metric)).events?.length).toBe(1);
   const token = /name="token" value="([a-f0-9-]+)"/.exec(previewPage)?.[1];
   expect(token).toBeTruthy();
@@ -172,4 +174,80 @@ test('real Bun dashboard enforces API key roles and manages events, boards and m
   expect(await client.getScore(metric, 'Alex', { board: 'season' })).toBe(null);
   expect((await post('logout', {}, operator)).status).toBe(303);
   expect(await get('/', operator)).toContain('Connect to FlameDB');
+}, 25_000);
+
+test('bulk reset matches whole metric names and only resets the confirmed preview targets', async () => {
+  const kills = 'craftattack:kills';
+  const deaths = 'craftattack:deaths';
+  const scores = 'craftattack:season2';
+  const keep = 'backup:craftattack:kills';
+  const late = 'craftattack:late';
+  await client.write(kills, 8, { leaderboardEntity: 'Alex' });
+  await client.write(deaths, 1, { leaderboardEntities: { season: 'Sam' } });
+  await client.set(scores, 3, 'Alex');
+  await client.write(keep, 7);
+  const operator = await login('write-test-key');
+  const viewer = await login('read-test-key');
+  expect(await get(`/?metric=${kills}`, viewer)).not.toContain('Bulk reset');
+  expect((await action('previewBulk', { matchMode: 'glob', pattern: 'craftattack:*' }, viewer)).status).toBe(403);
+  expect(await client.matchMetrics('craftattack:*')).toEqual([deaths, kills, scores]);
+  expect(await client.matchMetrics('craftattack:season?', 'glob')).toEqual([scores]);
+  expect(await client.matchMetrics('craftattack:(kills|deaths|season\\d+)', 'regex')).toEqual([deaths, kills, scores]);
+  expect(await client.matchMetrics('kills', 'regex')).toEqual([]);
+  await expect(client.matchMetrics('craftattack:.*)|backup(?:', 'regex')).rejects.toThrow('invalid metric pattern');
+  expect((await action('previewBulk', { matchMode: 'regex', pattern: '[oops' }, operator)).status).toBe(400);
+
+  const regex = await post('previewBulk', { matchMode: 'regex', pattern: 'craftattack:(kills|deaths)' }, operator);
+  const regexPage = await regex.text();
+  expect(regexPage).toContain('2 matching metrics');
+  const preview = await post('previewBulk', { matchMode: 'glob', pattern: 'craftattack:*' }, operator);
+  const html = await preview.text();
+  const table = /<table aria-label="Metrics to reset">[\s\S]*?<\/table>/.exec(html)?.[0];
+  expect(table).toContain(kills);
+  expect(table).toContain(deaths);
+  expect(table).toContain(scores);
+  expect(table).not.toContain(keep);
+  expect(html).toContain('2 events · 3 leaderboard entries');
+  expect((await client.get(kills)).events).toHaveLength(1);
+  const token = /name="token" value="([a-f0-9-]+)"/.exec(html)?.[1];
+  expect(token).toBeTruthy();
+
+  await client.write(late, 5);
+  expect((await action('confirm', { token: token!, confirmation: '*' }, operator)).status).toBe(400);
+  const confirmation = { token: token!, confirmation: 'craftattack:*' };
+  expect((await action('confirm', confirmation, viewer)).status).toBe(403);
+  const result = await post('confirm', confirmation, operator);
+  expect(await result.text()).toContain('FlameDB confirmed 3 metric resets');
+  expect(await client.matchMetrics('craftattack:*')).toEqual([late]);
+  expect((await client.get(keep)).events).toHaveLength(1);
+  expect((await client.get(late)).events).toHaveLength(1);
+  expect((await client.get(deaths)).events ?? []).toEqual([]);
+  expect(await client.getScore(kills, 'Alex')).toBe(null);
+  expect(await client.getScore(deaths, 'Sam', { board: 'season' })).toBe(null);
+  expect(await client.getScore(scores, 'Alex')).toBe(null);
+  expect((await action('confirm', confirmation, operator)).status).toBe(400);
+}, 25_000);
+
+test('filtered dashboard deletion subtracts linked scores on every affected board', async () => {
+  const metric = 'craftattack:linked';
+  const results = await client.writeBatch([
+    { metric, value: 4, options: { tags: { player: 'Alex', region: 'eu' }, leaderboardEntity: 'Alex', leaderboardEntities: { season: 'Clan' } } },
+    { metric, value: 3, options: { tags: { player: 'Alex', region: 'us' }, leaderboardEntity: 'Alex', leaderboardEntities: { season: 'Clan' } } },
+    { metric, value: 9, options: { tags: { player: 'Alex', region: 'eu' } } }
+  ]);
+  expect(results.accepted).toBe(3);
+  const operator = await login('write-test-key');
+  const response = await post('preview', {
+    metric, scope: 'events', tag: 'region', match: 'eu', legacyEntityTag: 'player'
+  }, operator);
+  const html = await response.text();
+  expect(html).toContain('2 events · 2 leaderboard scores affected');
+  expect(await client.getScore(metric, 'Alex')).toBe(7);
+  const token = /name="token" value="([a-f0-9-]+)"/.exec(html)?.[1];
+  expect(token).toBeTruthy();
+  const result = await post('confirm', { token: token!, confirmation: metric }, operator);
+  expect(await result.text()).toContain('Deleted 2 events and adjusted 2 leaderboard scores.');
+  expect(await client.getScore(metric, 'Alex')).toBe(3);
+  expect(await client.getScore(metric, 'Clan', { board: 'season' })).toBe(3);
+  expect((await client.get(metric)).events?.map((row) => row.value)).toEqual([3]);
 }, 25_000);

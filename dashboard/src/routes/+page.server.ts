@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { closeSession, connect, connectionLabel, findSession, LoginError, sessionCookie, sessionSeconds, type DeleteResult, type Session } from '../lib/server/session';
-import { boardName, entityName, field, filters, finiteNumber, InputError, isoNanoseconds, metricName, parseTimestamp, tagsFromLines } from '../lib/server/input';
+import { boardName, entityName, field, filters, finiteNumber, identifier, InputError, isoNanoseconds, metricName, parseTimestamp, tagsFromLines } from '../lib/server/input';
 import type { Actions, PageServerLoad } from './$types';
 
 const pageSize = 25;
@@ -62,7 +62,15 @@ export const load: PageServerLoad = async (event) => {
   }
 };
 
-type Action = (session: Session, form: FormData) => Promise<{ message?: string; preview?: DeleteResult & { token: string; metric: string; reset: boolean } }>;
+type Count = Pick<DeleteResult, 'events' | 'leaderboard_entries'>;
+type MetricCount = Count & { metric: string };
+type Action = (session: Session, form: FormData) => Promise<{
+  message?: string;
+  unmappedEvents?: number;
+  preview?: DeleteResult & { token: string; metric: string; reset: boolean };
+  bulkPreview?: Count & { token: string; pattern: string; entries: MetricCount[] };
+  bulkReport?: Count & { confirmed: number; unconfirmed: string[] };
+}>;
 
 function writer(action: Action) {
   return async (event: RequestEvent) => {
@@ -82,6 +90,18 @@ function selectedBoard(form: FormData) {
   const board = boardName(field(form, 'board').trim());
   const entity = entityName(field(form, 'entity'));
   return board ? { leaderboardEntities: { [board]: entity } } : { leaderboardEntity: entity };
+}
+
+function legacyEntityTag(form: FormData) {
+  const tag = field(form, 'legacyEntityTag').trim();
+  return tag ? identifier(tag, 'legacy leaderboard entity tag') : undefined;
+}
+
+function deletionMessage(result: DeleteResult) {
+  const eventCount = result.events === 1 ? '1 event' : `${result.events} events`;
+  const changed = result.scores_adjusted ?? 0;
+  const scoreCount = changed === 1 ? '1 leaderboard score' : `${changed} leaderboard scores`;
+  return `Deleted ${eventCount} and adjusted ${scoreCount}.`;
 }
 
 export const actions: Actions = {
@@ -120,10 +140,15 @@ export const actions: Actions = {
   deleteEvent: writer(async ({ client }, form) => {
     const metric = metricName(field(form, 'metric'));
     const ns = parseTimestamp(field(form, 'timestamp'));
+    const tag = legacyEntityTag(form);
+    const legacy = tag ? ` LEGACY_ENTITY_TAG ${JSON.stringify(tag)}` : '';
     const result = await client.execute<{ delete: DeleteResult }>(
-      `DELETE ${metric} FROM ${isoNanoseconds(ns)} TO ${isoNanoseconds(ns + 1n)}`
+      `DELETE ${metric} FROM ${isoNanoseconds(ns)} TO ${isoNanoseconds(ns + 1n)} SYNC_LEADERBOARD${legacy}`
     );
-    return { message: result.delete.events === 1 ? 'Event deleted.' : 'The event was already gone.' };
+    return {
+      message: result.delete.events ? deletionMessage(result.delete) : 'The event was already gone.',
+      unmappedEvents: result.delete.unmapped_events
+    };
   }),
   setScore: writer(async ({ client }, form) => {
     const metric = metricName(field(form, 'metric'));
@@ -140,7 +165,10 @@ export const actions: Actions = {
     const reset = field(form, 'scope') === 'metric';
     const options = reset
       ? { resetMetric: true }
-      : filters(field(form, 'tag'), field(form, 'match'), field(form, 'from'), field(form, 'to'));
+      : {
+        ...filters(field(form, 'tag'), field(form, 'match'), field(form, 'from'), field(form, 'to')),
+        syncLeaderboard: true, legacyEntityTag: legacyEntityTag(form)
+      };
     if (!reset && !('where' in options && (options.where || options.from || options.to))) {
       throw new InputError('Filter the events before requesting a deletion preview.');
     }
@@ -150,14 +178,74 @@ export const actions: Actions = {
     session.preview = { metric, options, token, expires: Date.now() + 5 * 60_000 };
     return { preview: { ...result, metric, token, reset } };
   }),
+  previewBulk: writer(async (session, form) => {
+    session.preview = undefined;
+    const mode = field(form, 'matchMode');
+    const pattern = field(form, 'pattern').trim();
+    if ((mode !== 'glob' && mode !== 'regex') || !pattern || Buffer.byteLength(pattern) > 2048) {
+      throw new InputError('Choose a match mode and enter a pattern of up to 2048 bytes.');
+    }
+
+    let metrics: string[];
+    try {
+      metrics = await session.client.matchMetrics(pattern, mode);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('invalid metric pattern:')) {
+        throw new InputError(error.message);
+      }
+      if (error instanceof Error && error.message === 'unexpected METRICS argument') {
+        throw new InputError('The connected FlameDB server needs METRICS MATCH support for bulk resets.');
+      }
+      throw error;
+    }
+    if (!metrics.length) throw new InputError('No metrics match this pattern.');
+
+    const entries: MetricCount[] = [];
+    for (let offset = 0; offset < metrics.length; offset += 4) {
+      const batch = await Promise.all(metrics.slice(offset, offset + 4).map(async (metric) => {
+        const { events, leaderboard_entries } = await session.client.delete(metric, { resetMetric: true, dryRun: true });
+        return { metric, events, leaderboard_entries };
+      }));
+      entries.push(...batch);
+    }
+    const token = randomUUID();
+    session.preview = { pattern, metrics, token, expires: Date.now() + 5 * 60_000 };
+    return {
+      bulkPreview: {
+        token, pattern, entries,
+        events: entries.reduce((sum, entry) => sum + entry.events, 0),
+        leaderboard_entries: entries.reduce((sum, entry) => sum + entry.leaderboard_entries, 0)
+      }
+    };
+  }),
   confirm: writer(async (session, form) => {
     const preview = session.preview;
     if (!preview || preview.expires < Date.now() || field(form, 'token') !== preview.token) {
       throw new InputError('The deletion preview expired. Preview the operation again.');
     }
-    if (field(form, 'confirmation') !== preview.metric) throw new InputError('Enter the exact metric name to confirm.');
+    const confirmation = field(form, 'confirmation');
+    if ('metrics' in preview) {
+      if (confirmation !== preview.pattern) throw new InputError('Enter the exact pattern to confirm.');
+      session.preview = undefined;
+      const bulkReport = { confirmed: 0, unconfirmed: [] as string[], events: 0, leaderboard_entries: 0 };
+      for (const metric of preview.metrics) {
+        try {
+          const result = await session.client.delete(metric, { resetMetric: true });
+          bulkReport.confirmed++;
+          bulkReport.events += result.events;
+          bulkReport.leaderboard_entries += result.leaderboard_entries;
+        } catch {
+          bulkReport.unconfirmed.push(metric);
+        }
+      }
+      return { bulkReport };
+    }
+    if (confirmation !== preview.metric) throw new InputError('Enter the exact metric name to confirm.');
     session.preview = undefined;
     const result = await session.client.delete(preview.metric, preview.options);
+    if (preview.options.syncLeaderboard) {
+      return { message: deletionMessage(result), unmappedEvents: result.unmapped_events };
+    }
     return { message: `Deleted ${result.events} events and ${result.leaderboard_entries} leaderboard entries.` };
   })
 };

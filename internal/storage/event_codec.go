@@ -9,6 +9,21 @@ import (
 
 const eventBinaryVersion byte = 1
 
+// Keep the leaderboard extension outside the legacy tag record. Older binary
+// readers and the windowed leaderboard fast path can still read the event.
+const eventLeaderboardExtension byte = 1
+
+type eventFields Event
+
+type storedEventJSON struct {
+	eventFields
+	Leaderboard *EventLeaderboard `json:"leaderboard,omitempty"`
+}
+
+func encodeLargeEvent(e Event) ([]byte, error) {
+	return json.Marshal(storedEventJSON{eventFields: eventFields(e), Leaderboard: e.Leaderboard})
+}
+
 // eventEntityValue reads only the score and requested tag. Binary events do not
 // allocate a tag map or copy strings; the returned ID borrows data until the
 // caller advances/closes its iterator or releases its Get value. Legacy JSON
@@ -54,15 +69,31 @@ func eventEntityValue(data []byte, tag string) (id []byte, value float64, found 
 
 func encodeEventValue(e Event) ([]byte, error) {
 	if len(e.Tags) > math.MaxUint16 {
-		return json.Marshal(e)
+		return encodeLargeEvent(e)
 	}
 
 	size := 1 + 8 + 8 + 2
 	for k, v := range e.Tags {
 		if len(k) > math.MaxUint16 || len(v) > math.MaxUint16 {
-			return json.Marshal(e)
+			return encodeLargeEvent(e)
 		}
 		size += 2 + len(k) + 2 + len(v)
+	}
+	if e.Leaderboard != nil {
+		size++
+		targets := e.Leaderboard.Targets
+		if len(targets) > math.MaxUint16 {
+			return encodeLargeEvent(e)
+		}
+		if len(targets) > 0 {
+			size += 8 + 2
+			for board, target := range targets {
+				if len(board) > math.MaxUint16 || len(target.Entity) > math.MaxUint16 {
+					return encodeLargeEvent(e)
+				}
+				size += 2 + len(board) + 2 + len(target.Entity) + 8
+			}
+		}
 	}
 
 	buf := make([]byte, size)
@@ -87,6 +118,19 @@ func encodeEventValue(e Event) ([]byte, error) {
 		off += len(v)
 	}
 
+	if e.Leaderboard != nil {
+		tail := append(buf[:off], eventLeaderboardExtension)
+		if targets := e.Leaderboard.Targets; len(targets) > 0 {
+			tail = binary.BigEndian.AppendUint64(tail, math.Float64bits(e.Leaderboard.Value))
+			tail = binary.BigEndian.AppendUint16(tail, uint16(len(targets)))
+			for board, target := range targets {
+				tail = append(binary.BigEndian.AppendUint16(tail, uint16(len(board))), board...)
+				tail = append(binary.BigEndian.AppendUint16(tail, uint16(len(target.Entity))), target.Entity...)
+				tail = binary.BigEndian.AppendUint64(tail, target.Generation)
+			}
+		}
+		return tail, nil
+	}
 	return buf, nil
 }
 
@@ -96,10 +140,12 @@ func decodeEventValue(data []byte, metric string) (Event, error) {
 	}
 
 	if data[0] != eventBinaryVersion {
-		var e Event
-		if err := json.Unmarshal(data, &e); err != nil {
+		var stored storedEventJSON
+		if err := json.Unmarshal(data, &stored); err != nil {
 			return Event{}, err
 		}
+		e := Event(stored.eventFields)
+		e.Leaderboard = stored.Leaderboard
 		if metric != "" {
 			e.Metric = metric
 		}
@@ -145,5 +191,56 @@ func decodeEventValue(data []byte, metric string) (Event, error) {
 		tags[key] = val
 	}
 
-	return Event{Timestamp: ts, Metric: metric, Value: value, Tags: tags}, nil
+	leaderboard, err := decodeEventLeaderboard(data[off:])
+	if err != nil {
+		return Event{}, err
+	}
+	return Event{Timestamp: ts, Metric: metric, Value: value, Tags: tags, Leaderboard: leaderboard}, nil
+}
+
+func decodeEventLeaderboard(data []byte) (*EventLeaderboard, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	invalid := errors.New("invalid event leaderboard encoding")
+	if data[0] != eventLeaderboardExtension {
+		return nil, invalid
+	}
+	if len(data) == 1 {
+		return &EventLeaderboard{}, nil
+	}
+	if len(data) < 11 {
+		return nil, invalid
+	}
+	value := math.Float64frombits(binary.BigEndian.Uint64(data[1:9]))
+	count := int(binary.BigEndian.Uint16(data[9:11]))
+	targets := make(map[string]LeaderboardTarget, min(count, (len(data)-11)/12))
+	data = data[11:]
+	for range count {
+		board, rest, ok := readEventString(data)
+		if !ok {
+			return nil, invalid
+		}
+		entity, rest, ok := readEventString(rest)
+		if !ok || entity == "" || len(rest) < 8 {
+			return nil, invalid
+		}
+		targets[board] = LeaderboardTarget{Entity: entity, Generation: binary.BigEndian.Uint64(rest[:8])}
+		data = rest[8:]
+	}
+	if len(data) != 0 || count == 0 || len(targets) != count || math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil, invalid
+	}
+	return &EventLeaderboard{Value: value, Targets: targets}, nil
+}
+
+func readEventString(data []byte) (string, []byte, bool) {
+	if len(data) < 2 {
+		return "", nil, false
+	}
+	length := int(binary.BigEndian.Uint16(data[:2]))
+	if len(data)-2 < length {
+		return "", nil, false
+	}
+	return string(data[2 : 2+length]), data[2+length:], true
 }

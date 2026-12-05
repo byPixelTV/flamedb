@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,6 +35,9 @@ func (e *Executor) Execute(q *Query) (*Result, error) {
 	switch q.Type {
 	case QueryTypeMetrics:
 		keys, err := e.ListMetrics(q.Where)
+		if q.MetricMatcher != nil {
+			keys = slices.DeleteFunc(keys, func(metric string) bool { return !q.MetricMatcher.MatchString(metric) })
+		}
 		return &Result{MetricKeys: keys}, err
 	case QueryTypeBoards:
 		names, err := e.store.ListBoards(q.Metric)
@@ -228,7 +232,7 @@ func (e *Executor) listAllMetrics() ([]string, error) {
 			continue
 		}
 		skipped := false
-		for _, prefix := range []string{"idx:", "lb:", "card:", "card-count:", "repl-outbox:", "repl-applied:"} {
+		for _, prefix := range []string{"idx:", "lb:", "card:", "card-count:", "repl-outbox:", "repl-applied:", keyspace.ScoreHistoryPrefix} {
 			if strings.HasPrefix(key, prefix) {
 				valid = iter.SeekGE([]byte(prefix[:len(prefix)-1] + ";"))
 				skipped = true
@@ -266,7 +270,7 @@ func (e *Executor) executeMutation(q *Query) (*Result, error) {
 	if q.Timestamp == 0 && q.Type == QueryTypeWrite {
 		q.Timestamp = e.nextTimestamp()
 	}
-	event := storage.Event{Metric: q.Metric, Timestamp: q.Timestamp, Value: q.Value, Tags: q.Tags}
+	var event storage.Event
 	deleted := &DeleteResult{DryRun: q.DryRun}
 	applied := false
 	boards := make(map[string]string, len(q.LBEntities)+1)
@@ -300,18 +304,31 @@ func (e *Executor) executeMutation(q *Query) (*Result, error) {
 		}
 		switch q.Type {
 		case QueryTypeWrite:
-			if err := e.store.StageEvent(batch, event); err != nil {
-				return err
-			}
+			event = newWriteEvent(q, len(boards))
 			for board, entity := range boards {
 				metric := aggregates.BoardMetric(q.Metric, board)
 				current, err := e.lb.Get(metric, entity)
 				if err != nil {
 					return err
 				}
+				history, err := e.lb.HistoryForWrite(metric, entity, current)
+				if err != nil {
+					return err
+				}
+				if history.Count == math.MaxUint64 {
+					return fmt.Errorf("leaderboard contribution count overflow")
+				}
+				history.Count++
+				event.Leaderboard.Targets[board] = storage.LeaderboardTarget{Entity: entity, Generation: history.Generation}
 				if err := e.lb.StageValueFromCurrent(batch, metric, entity, current, current+q.Value, false); err != nil {
 					return err
 				}
+				if err := e.lb.StageHistory(batch, metric, entity, history); err != nil {
+					return err
+				}
+			}
+			if err := e.store.StageEvent(batch, event); err != nil {
+				return err
 			}
 		case QueryTypeSet:
 			if q.EditEvent {
@@ -320,7 +337,11 @@ func (e *Executor) executeMutation(q *Query) (*Result, error) {
 				}
 			}
 			for board, entity := range boards {
-				if err := e.lb.StageValue(batch, aggregates.BoardMetric(q.Metric, board), entity, q.Value, false); err != nil {
+				metric := aggregates.BoardMetric(q.Metric, board)
+				if err := e.lb.StageValue(batch, metric, entity, q.Value, false); err != nil {
+					return err
+				}
+				if err := e.lb.AdvanceHistory(batch, metric, entity, true); err != nil {
 					return err
 				}
 			}
@@ -346,6 +367,9 @@ func (e *Executor) executeMutation(q *Query) (*Result, error) {
 					if err := e.lb.StageValue(batch, metric, entity, 0, true); err != nil {
 						return err
 					}
+					if err := e.lb.AdvanceHistory(batch, metric, entity, false); err != nil {
+						return err
+					}
 				}
 			}
 			if len(boards) == 0 || len(q.Where) > 0 {
@@ -357,11 +381,17 @@ func (e *Executor) executeMutation(q *Query) (*Result, error) {
 				if q.DryRun {
 					target = nil
 				}
-				count, err := e.store.ScanDeleteWhere(target, q.Metric, q.From, to, q.Where)
-				if err != nil {
-					return err
+				if q.SyncLeaderboard {
+					if err := e.deleteLinkedEvents(target, q, to, deleted); err != nil {
+						return err
+					}
+				} else {
+					count, err := e.store.ScanDeleteWhere(target, q.Metric, q.From, to, q.Where, nil)
+					if err != nil {
+						return err
+					}
+					deleted.Events = count
 				}
-				deleted.Events = count
 			}
 		}
 		if q.IsReplica && q.OperationID != "" {
@@ -373,7 +403,7 @@ func (e *Executor) executeMutation(q *Query) (*Result, error) {
 		return nil
 	}
 	var err error
-	if q.ResetMetric || q.EditEvent {
+	if q.ResetMetric || q.EditEvent || q.SyncLeaderboard {
 		err = e.lb.AtomicReset(mutate)
 	} else {
 		err = e.lb.AtomicMutationMany(locks, mutate)

@@ -67,6 +67,8 @@ export interface DeleteResult {
   dry_run: boolean;
   events: number;
   leaderboard_entries: number;
+  scores_adjusted?: number;
+  unmapped_events?: number;
 }
 export interface DeleteOptions {
   leaderboardEntity?: string;
@@ -78,6 +80,10 @@ export interface DeleteOptions {
   dryRun?: boolean;
   /** Clear all events and all-time boards. Cannot be combined with selectors. */
   resetMetric?: boolean;
+  /** Remove the selected events' active leaderboard contributions. */
+  syncLeaderboard?: boolean;
+  /** For historical events without stored targets, use this tag on the default board. */
+  legacyEntityTag?: string;
 }
 
 export interface AuthInfo {
@@ -92,6 +98,7 @@ export interface MetricDeleteResult {
   result?: DeleteResult;
   error?: string;
 }
+export type MetricMatchMode = "glob" | "regex";
 export interface DeleteByTagsResult extends DeleteResult {
   metrics: MetricDeleteResult[];
 }
@@ -583,6 +590,8 @@ export class FlameDB {
     const parts = [`DELETE ${identifier(metric)}`];
     if (options.dryRun) parts[0] = `PREVIEW_DELETE ${identifier(metric)}`;
     if (options.resetMetric) parts.push("RESET");
+    if (options.syncLeaderboard) parts.push("SYNC_LEADERBOARD");
+    if (options.legacyEntityTag !== undefined) parts.push("LEGACY_ENTITY_TAG", JSON.stringify(identifier(options.legacyEntityTag)));
     if (options.where !== undefined) {
       const clauses = Object.entries(options.where).map(([k, v]) => `${identifier(k)}=${JSON.stringify(v)}`).join(" AND ");
       if (!clauses) throw new Error("delete filter must not be empty");
@@ -613,6 +622,8 @@ export class FlameDB {
         report.metrics.push({metric, result});
         report.events += result.events;
         report.leaderboard_entries += result.leaderboard_entries;
+        if (result.scores_adjusted !== undefined) report.scores_adjusted = (report.scores_adjusted ?? 0) + result.scores_adjusted;
+        if (result.unmapped_events !== undefined) report.unmapped_events = (report.unmapped_events ?? 0) + result.unmapped_events;
       } catch (error) {
         report.metrics.push({metric, error: error instanceof Error ? error.message : String(error)});
       }
@@ -756,6 +767,13 @@ export class FlameDB {
   async listMetrics(where: Record<string, string> = {}): Promise<string[]> {
     const clauses = Object.entries(where).map(([k, v]) => `${identifier(k)}=${JSON.stringify(v)}`).join(" AND ");
     const result = await this.command("METRICS" + (clauses ? ` WHERE ${clauses}` : "")) as { metric_keys: string[] };
+    return result.metric_keys;
+  }
+
+  /** Matches complete, case-sensitive metric names by default. */
+  async matchMetrics(pattern: string, mode: MetricMatchMode = "glob"): Promise<string[]> {
+    if (mode !== "glob" && mode !== "regex") throw new Error("Invalid metric match mode");
+    const result = await this.command(`METRICS MATCH ${mode.toUpperCase()} ${JSON.stringify(pattern)}`) as { metric_keys: string[] };
     return result.metric_keys;
   }
 

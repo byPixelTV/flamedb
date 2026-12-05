@@ -5,6 +5,9 @@ import (
 	"strings"
 )
 
+// ScoreHistoryPrefix contains a byte unavailable in public identifiers.
+const ScoreHistoryPrefix = "\x00lb-history:"
+
 // Component escapes delimiter-bearing identifiers while preserving existing keys.
 // The marker is forbidden in protocol identifiers, so legacy names cannot collide.
 func Component(name string) string {

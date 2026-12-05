@@ -8,11 +8,9 @@ export const sessionCookie = 'flamedb_session';
 export const sessionSeconds = 8 * 60 * 60;
 
 export type Preview = {
-  metric: string;
-  options: DeleteOptions;
   token: string;
   expires: number;
-};
+} & ({ metric: string; options: DeleteOptions } | { pattern: string; metrics: string[] });
 
 export type Session = {
   client: FlameDB;

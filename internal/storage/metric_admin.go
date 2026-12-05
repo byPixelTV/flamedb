@@ -74,6 +74,8 @@ func (s *Storage) ScanResetMetric(batch *pebble.Batch, metric string) (events, e
 		{"lb-entity:" + component + ":", "lb-entity:" + component + ";", nil},
 		{"lb:" + named, "lb:" + named + "\xff", &entries},
 		{"lb-entity:" + named, "lb-entity:" + named + "\xff", nil},
+		{keyspace.ScoreHistoryPrefix + component + ":", keyspace.ScoreHistoryPrefix + component + ";", nil},
+		{keyspace.ScoreHistoryPrefix + named, keyspace.ScoreHistoryPrefix + named + "\xff", nil},
 	}
 	snapshot := s.db.NewSnapshot()
 	defer snapshot.Close()

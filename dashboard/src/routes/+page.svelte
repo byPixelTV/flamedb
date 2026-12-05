@@ -13,19 +13,27 @@
   let { data, form }: { data: PageData; form: ActionData } = $props();
   type Entry = { entity_id: string; score: number };
   type EventRow = { timestamp: string; time: string; value: number; tags: Record<string, string> };
-  type Mode = 'newMetric' | 'addEvent' | 'editEvent' | 'deleteEvent' | 'setScore' | 'deleteScore';
+  type Mode = 'newMetric' | 'addEvent' | 'editEvent' | 'deleteEvent' | 'deleteMatching' | 'setScore' | 'deleteScore' | 'bulkReset';
   let mode = $state<Mode | null>(null);
   let selectedEvent = $state<EventRow>();
   let selectedScore = $state<Entry>();
   let metricSearch = $state('');
   let sidebarOpen = $state(false);
   let busy = $state(false);
+  let matchMode = $state('glob');
+  let pattern = $state('');
+  let legacyTag = $state('');
   type Preview = NonNullable<Extract<NonNullable<ActionData>, { preview?: unknown }>['preview']>;
+  type BulkPreview = NonNullable<Extract<NonNullable<ActionData>, { bulkPreview?: unknown }>['bulkPreview']>;
   let retainedPreview = $state<Preview>();
+  let retainedBulkPreview = $state<BulkPreview>();
   let message = $derived(form && 'message' in form ? form.message : undefined);
   let issue = $derived(form && 'error' in form ? form.error : undefined);
+  let unmappedEvents = $derived(form && 'unmappedEvents' in form ? form.unmappedEvents : undefined);
   let newPreview = $derived(form && 'preview' in form ? form.preview : undefined);
   let preview = $derived(retainedPreview ?? newPreview);
+  let bulkPreview = $derived(retainedBulkPreview ?? (form && 'bulkPreview' in form ? form.bulkPreview : undefined));
+  let bulkReport = $derived(form && 'bulkReport' in form ? form.bulkReport : undefined);
   let eventRows = $derived((data.tab === 'events' ? data.rows : []) as EventRow[]);
   let scores = $derived((data.tab === 'leaderboard' ? data.rows : []) as Entry[]);
   let visibleMetrics = $derived(data.metrics?.filter((metric) => metric.toLowerCase().includes(metricSearch.toLowerCase())) ?? []);
@@ -52,6 +60,7 @@
 
   function open(next: Mode, row?: EventRow | Entry) {
     form = null;
+    legacyTag = '';
     selectedEvent = row && 'timestamp' in row ? row : undefined;
     selectedScore = row && 'entity_id' in row ? row : undefined;
     mode = next;
@@ -65,15 +74,21 @@
     busy = true;
     return async ({ result, update }) => {
       try {
-        if (result.type === 'failure' && action.searchParams.has('/confirm')) retainedPreview = preview;
-        if (result.type === 'success') retainedPreview = undefined;
+        if (result.type === 'failure' && action.searchParams.has('/confirm')) {
+          retainedPreview = preview;
+          retainedBulkPreview = bulkPreview;
+        }
+        if (result.type === 'success') {
+          retainedPreview = undefined;
+          retainedBulkPreview = undefined;
+        }
         await update({ reset: false });
         if (result.type === 'success') {
           if (mode === 'newMetric') {
             const metric = String(formData.get('metric') ?? '').trim();
             await goto(urlFor({ metric }), { invalidateAll: true });
           }
-          if (!action.searchParams.has('/preview')) mode = null;
+          if (!action.searchParams.has('/preview') || mode === 'deleteMatching') mode = null;
         }
       } finally {
         busy = false;
@@ -83,6 +98,7 @@
 
   function closePreview() {
     retainedPreview = undefined;
+    retainedBulkPreview = undefined;
     form = null;
   }
 </script>
@@ -130,6 +146,9 @@
       <div class="sidebar-body">
         <div class="sidebar-label"><span>Metrics</span>{#if data.user.canWrite}<button class="button quiet icon-button" aria-label="New metric" title="New metric" onclick={() => open('newMetric')}><Plus size={16} /></button>{/if}</div>
         <label class="metric-search"><Search size={16} /><input type="search" bind:value={metricSearch} placeholder="Find a metric…" aria-label="Find a metric" /></label>
+        {#if data.user.canWrite}
+          <button class="button danger-outline sidebar-bulk" onclick={() => open('bulkReset')}><Trash2 size={15} /> Bulk reset</button>
+        {/if}
         <nav class="metric-nav" aria-label="Metrics">
           {#each visibleMetrics as metric (metric)}
             <a class:current={data.metric === metric} aria-current={data.metric === metric ? 'page' : undefined} href={urlFor({ metric })} onclick={() => sidebarOpen = false}><Activity size={16} /><span>{metric}</span></a>
@@ -157,6 +176,23 @@
 
       <main class="content">
         {#if message}<div class="notice success" role="status"><CircleCheck size={17} />{message}</div>{/if}
+        {#if unmappedEvents}
+          <div class="notice error" role="status"><CircleAlert size={17} />Could not determine the leaderboard contribution for {valueFormat.format(unmappedEvents)} older {unmappedEvents === 1 ? 'event' : 'events'}.</div>
+        {/if}
+        {#if bulkReport}
+          <div class="notice" class:error={bulkReport.unconfirmed.length > 0} role="status">
+            {#if bulkReport.unconfirmed.length}<CircleAlert size={17} />{:else}<CircleCheck size={17} />{/if}
+            <div>
+              <p>FlameDB confirmed {valueFormat.format(bulkReport.confirmed)} metric resets and reported {valueFormat.format(bulkReport.events)} deleted events and {valueFormat.format(bulkReport.leaderboard_entries)} deleted leaderboard entries.</p>
+              {#if bulkReport.unconfirmed.length}
+                <details>
+                  <summary>{valueFormat.format(bulkReport.unconfirmed.length)} unconfirmed. Check these metrics before retrying.</summary>
+                  <ul class="bulk-unconfirmed">{#each bulkReport.unconfirmed as metric (metric)}<li class="mono">{metric}</li>{/each}</ul>
+                </details>
+              {/if}
+            </div>
+          </div>
+        {/if}
         {#if issue}<div class="notice error" role="alert"><CircleAlert size={17} />{issue}</div>{/if}
         {#if data.issue}<div class="notice error" role="alert"><CircleAlert size={17} />{data.issue}</div>{/if}
         {#if data.metric}
@@ -184,11 +220,7 @@
               <div class="panel-heading">
                 <div><h2>Events</h2><p class="muted">Raw events ordered by timestamp.</p></div>
                 {#if filtered && data.user.canWrite}
-                  <form method="POST" action={actionFor('preview')} use:enhance={save}>
-                    <input type="hidden" name="metric" value={data.metric} /><input type="hidden" name="scope" value="events" />
-                    {#each Object.entries(data.inputs ?? {}) as [key, value]}<input type="hidden" name={key} {value} />{/each}
-                    <button class="button danger-outline" disabled={busy || !!data.issue}><Trash2 size={15} /> Delete matching</button>
-                  </form>
+                  <button class="button danger-outline" disabled={busy || !!data.issue} onclick={() => open('deleteMatching')}><Trash2 size={15} /> Delete matching</button>
                 {/if}
               </div>
               {#key page.url.search}
@@ -282,15 +314,85 @@
   </div>
 {/if}
 
+{#if mode === 'bulkReset' && !bulkPreview}
+  <Dialog title="Bulk reset" description="Find metrics by name and preview the events and leaderboard entries their reset would remove." onclose={() => mode = null}>
+    <form class="dialog-form" method="POST" action={actionFor('previewBulk')} use:enhance={save}>
+      <label>Match mode<select name="matchMode" bind:value={matchMode}><option value="glob">Wildcard</option><option value="regex">Regular expression</option></select></label>
+      <label>Metric pattern
+        <input name="pattern" bind:value={pattern} required maxlength="2048" placeholder={matchMode === 'glob' ? 'craftattack:*' : 'craftattack:(kills|deaths)'} autocomplete="off" spellcheck="false" />
+        <small class="muted">{matchMode === 'glob' ? '* matches any number of characters. ? matches one character.' : 'Go regular expression syntax. The expression matches the entire metric name.'}</small>
+      </label>
+      {#if issue}<div class="notice error" role="alert"><CircleAlert size={15} />{issue}</div>{/if}
+      <div class="dialog-actions"><button type="button" class="button" onclick={() => mode = null}>Cancel</button><button class="button primary" disabled={busy}>{busy ? 'Loading preview…' : 'Preview reset'}</button></div>
+    </form>
+  </Dialog>
+{/if}
+
+{#if bulkPreview}
+  <Dialog title="Confirm bulk reset" description="This clears the event history and every all-time leaderboard for the metrics listed below." onclose={closePreview}>
+    <div class="reset-summary"><TriangleAlert size={18} /><div><strong>{valueFormat.format(bulkPreview.entries.length)} matching metrics</strong><p>{valueFormat.format(bulkPreview.events)} events · {valueFormat.format(bulkPreview.leaderboard_entries)} leaderboard entries</p></div></div>
+    <div class="table-scroll bulk-matches">
+      <table aria-label="Metrics to reset">
+        <thead><tr><th>Metric</th><th class="numeric">Events</th><th class="numeric">Scores</th></tr></thead>
+        <tbody>
+          {#each bulkPreview.entries as entry (entry.metric)}
+            <tr><td class="mono">{entry.metric}</td><td class="numeric">{valueFormat.format(entry.events)}</td><td class="numeric">{valueFormat.format(entry.leaderboard_entries)}</td></tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    <form class="dialog-form" method="POST" action={actionFor('confirm')} use:enhance={save}>
+      <input type="hidden" name="token" value={bulkPreview.token} />
+      <label>Type the pattern to confirm<input name="confirmation" required autocomplete="off" spellcheck="false" placeholder={bulkPreview.pattern} /></label>
+      <p class="muted form-hint">Only the listed metrics are targeted. Counts can change while FlameDB is receiving writes.</p>
+      {#if issue}<div class="notice error" role="alert"><CircleAlert size={15} />{issue}</div>{/if}
+      <div class="dialog-actions"><button type="button" class="button" onclick={closePreview} disabled={busy}>Cancel</button><button class="button danger" disabled={busy}>{busy ? 'Resetting…' : 'Reset matching metrics'}</button></div>
+    </form>
+  </Dialog>
+{/if}
+
+{#snippet legacyInput()}
+  <label>Older events' entity tag <span class="muted">(optional)</span>
+    <input name="legacyEntityTag" bind:value={legacyTag} placeholder="e.g. player" spellcheck="false" />
+    <small class="muted">For older events, enter the tag used as the entity ID in the default leaderboard.</small>
+  </label>
+{/snippet}
+
+{#if mode === 'deleteMatching' && !preview}
+  <Dialog title="Delete matching events" description="Preview the filtered events and their linked leaderboard contributions." onclose={() => mode = null}>
+    <form class="dialog-form" method="POST" action={actionFor('preview')} use:enhance={save}>
+      <input type="hidden" name="metric" value={data.metric} />
+      <input type="hidden" name="scope" value="events" />
+      {#each Object.entries(data.inputs ?? {}) as [key, value]}<input type="hidden" name={key} {value} />{/each}
+      {@render legacyInput()}
+      {#if issue}<div class="notice error" role="alert"><CircleAlert size={15} />{issue}</div>{/if}
+      <div class="dialog-actions"><button type="button" class="button" onclick={() => mode = null}>Cancel</button><button class="button primary" disabled={busy}>{busy ? 'Loading preview…' : 'Preview deletion'}</button></div>
+    </form>
+  </Dialog>
+{/if}
+
 {#if preview}
-  <Dialog title={preview.reset ? 'Reset metric' : 'Delete matching events'} description={preview.reset ? 'This clears the event history and every all-time leaderboard for this metric.' : 'This removes the matching raw events. All-time leaderboard scores are kept.'} onclose={closePreview}>
-    <div class="reset-summary"><TriangleAlert size={18} /><div><strong>{preview.metric}</strong><p>{valueFormat.format(preview.events)} events · {valueFormat.format(preview.leaderboard_entries)} leaderboard entries</p></div></div>
+  {@const scoreSummary = preview.reset
+    ? `${valueFormat.format(preview.leaderboard_entries)} leaderboard entries`
+    : `${valueFormat.format(preview.scores_adjusted ?? 0)} leaderboard scores affected`}
+  <Dialog title={preview.reset ? 'Reset metric' : 'Confirm deletion'} description={preview.reset ? 'This clears the event history and every all-time leaderboard for this metric.' : 'This removes the matching raw events and their active leaderboard contributions.'} onclose={closePreview}>
+    <div class="reset-summary"><TriangleAlert size={18} /><div>
+      <strong>{preview.metric}</strong>
+      <p>{valueFormat.format(preview.events)} events · {scoreSummary}</p>
+      {#if preview.unmapped_events}<p>{valueFormat.format(preview.unmapped_events)} older {preview.unmapped_events === 1 ? 'event has' : 'events have'} no confirmed leaderboard link.</p>{/if}
+    </div></div>
     <form class="dialog-form" method="POST" action={actionFor('confirm')} use:enhance={save}>
       <input type="hidden" name="token" value={preview.token} />
       <label>Type the metric name to confirm<input name="confirmation" required autocomplete="off" placeholder={preview.metric} /></label>
       <p class="muted form-hint">Counts can change while FlameDB is receiving writes.</p>
       {#if issue}<div class="notice error" role="alert"><CircleAlert size={15} />{issue}</div>{/if}
-      <div class="dialog-actions"><button type="button" class="button" onclick={closePreview}>Cancel</button><button class="button danger" disabled={busy}>{preview.reset ? 'Reset metric' : 'Delete events'}</button></div>
+      <div class="dialog-actions">
+        <button type="button" class="button" onclick={closePreview}>Cancel</button>
+        {#if !preview.reset && preview.unmapped_events}
+          <button type="button" class="button" onclick={() => { closePreview(); mode = 'deleteMatching'; }}>Change entity tag</button>
+        {/if}
+        <button class="button danger" disabled={busy}>{preview.reset ? 'Reset metric' : 'Delete events'}</button>
+      </div>
     </form>
   </Dialog>
 {/if}
@@ -326,12 +428,13 @@
 
 {#if mode === 'deleteEvent' || mode === 'deleteScore'}
   {@const deletingEvent = mode === 'deleteEvent'}
-  <Dialog title={deletingEvent ? 'Delete this event?' : 'Remove this entry?'} description={deletingEvent ? 'This permanently removes the selected event from the metric history.' : `This removes the all-time entry for ${selectedScore?.entity_id}. Raw events are kept.`} onclose={() => mode = null}>
+  <Dialog title={deletingEvent ? 'Delete this event?' : 'Remove this entry?'} description={deletingEvent ? 'This removes the event and its active leaderboard contributions.' : `This removes the all-time entry for ${selectedScore?.entity_id}. Raw events are kept.`} onclose={() => mode = null}>
     <form class="dialog-form" method="POST" action={actionFor(deletingEvent ? 'deleteEvent' : 'deleteScore')} use:enhance={save}>
       <input type="hidden" name="metric" value={data.metric} />
       <input type="hidden" name="timestamp" value={selectedEvent?.timestamp} />
       <input type="hidden" name="entity" value={selectedScore?.entity_id} />
       <input type="hidden" name="board" value={data.requestedBoard} />
+      {#if deletingEvent}{@render legacyInput()}{/if}
       {#if issue}<div class="notice error" role="alert"><CircleAlert size={15} />{issue}</div>{/if}
       <div class="dialog-actions"><button type="button" class="button" onclick={() => mode = null}>Cancel</button><button class="button danger" disabled={busy}>{deletingEvent ? 'Delete event' : 'Remove entry'}</button></div>
     </form>

@@ -36,22 +36,22 @@ func TestWindowedLeaderboardSemantics(t *testing.T) {
 	s := windowTestStore(t)
 	metric := "craftattack:clans:joins"
 	events := []Event{
-		{metricTimestamp(9), metric, 999, map[string]string{"clan": "old"}},
-		{metricTimestamp(10), metric, 5, map[string]string{"clan": "b"}},
-		{metricTimestamp(11), metric, -2, map[string]string{"clan": "b"}},
-		{metricTimestamp(12), metric, 3, map[string]string{"clan": "a:1"}},
-		{metricTimestamp(13), metric, -4, map[string]string{"clan": "negative"}},
-		{metricTimestamp(14), metric, 0, map[string]string{"clan": "zero"}},
-		{metricTimestamp(15), metric, 123, map[string]string{"other": "ignored"}},
-		{metricTimestamp(16), metric, 123, map[string]string{"clan": ""}},
-		{metricTimestamp(20), metric, 999, map[string]string{"clan": "future"}},
-		{metricTimestamp(12), metric + ":other", 999, map[string]string{"clan": "other-metric"}},
+		{Timestamp: metricTimestamp(9), Metric: metric, Value: 999, Tags: map[string]string{"clan": "old"}},
+		{Timestamp: metricTimestamp(10), Metric: metric, Value: 5, Tags: map[string]string{"clan": "b"}},
+		{Timestamp: metricTimestamp(11), Metric: metric, Value: -2, Tags: map[string]string{"clan": "b"}},
+		{Timestamp: metricTimestamp(12), Metric: metric, Value: 3, Tags: map[string]string{"clan": "a:1"}},
+		{Timestamp: metricTimestamp(13), Metric: metric, Value: -4, Tags: map[string]string{"clan": "negative"}},
+		{Timestamp: metricTimestamp(14), Metric: metric, Value: 0, Tags: map[string]string{"clan": "zero"}},
+		{Timestamp: metricTimestamp(15), Metric: metric, Value: 123, Tags: map[string]string{"other": "ignored"}},
+		{Timestamp: metricTimestamp(16), Metric: metric, Value: 123, Tags: map[string]string{"clan": ""}},
+		{Timestamp: metricTimestamp(20), Metric: metric, Value: 999, Tags: map[string]string{"clan": "future"}},
+		{Timestamp: metricTimestamp(12), Metric: metric + ":other", Value: 999, Tags: map[string]string{"clan": "other-metric"}},
 	}
 	if err := s.WriteEvents(events, false); err != nil {
 		t.Fatal(err)
 	}
 	// Existing JSON values and unflushed writes must participate equally.
-	legacy := Event{metricTimestamp(17), metric, 2, map[string]string{"clan": "legacy"}}
+	legacy := Event{Timestamp: metricTimestamp(17), Metric: metric, Value: 2, Tags: map[string]string{"clan": "legacy"}}
 	data, _ := json.Marshal(legacy)
 	if err := s.db.Set(eventKey(metric, legacy.Timestamp), data, pebble.NoSync); err != nil {
 		t.Fatal(err)
@@ -90,10 +90,10 @@ func metricTimestamp(day int) int64 { return int64(day) * int64(24*time.Hour) }
 func TestWindowedOverwriteDeleteAndGroup(t *testing.T) {
 	s := windowTestStore(t)
 	for _, e := range []Event{
-		{1, "m", 9, map[string]string{"clan": "old"}},
-		{1, "m", 3, map[string]string{"clan": "new"}},
-		{2, "m", 2, map[string]string{"clan": "new"}},
-		{3, "m", 8, map[string]string{"clan": "new:child"}},
+		{Timestamp: 1, Metric: "m", Value: 9, Tags: map[string]string{"clan": "old"}},
+		{Timestamp: 1, Metric: "m", Value: 3, Tags: map[string]string{"clan": "new"}},
+		{Timestamp: 2, Metric: "m", Value: 2, Tags: map[string]string{"clan": "new"}},
+		{Timestamp: 3, Metric: "m", Value: 8, Tags: map[string]string{"clan": "new:child"}},
 	} {
 		if err := s.WriteEvent(e, false); err != nil {
 			t.Fatal(err)
@@ -126,7 +126,10 @@ func TestWindowedOverwriteDeleteAndGroup(t *testing.T) {
 func TestWindowedLeaderboardConcurrentSnapshot(t *testing.T) {
 	s := windowTestStore(t)
 	write := func(v float64) error {
-		return s.WriteEvents([]Event{{1, "m", v, map[string]string{"clan": "a"}}, {2, "m", 100 - v, map[string]string{"clan": "b"}}}, false)
+		return s.WriteEvents([]Event{
+			{Timestamp: 1, Metric: "m", Value: v, Tags: map[string]string{"clan": "a"}},
+			{Timestamp: 2, Metric: "m", Value: 100 - v, Tags: map[string]string{"clan": "b"}},
+		}, false)
 	}
 	if err := write(25); err != nil {
 		t.Fatal(err)
@@ -157,7 +160,7 @@ func TestWindowedLeaderboardConcurrentSnapshot(t *testing.T) {
 
 func TestWindowedLeaderboardCorruption(t *testing.T) {
 	s := windowTestStore(t)
-	if err := s.WriteEvent(Event{1, "m", 1, map[string]string{"clan": "a"}}, false); err != nil {
+	if err := s.WriteEvent(Event{Timestamp: 1, Metric: "m", Value: 1, Tags: map[string]string{"clan": "a"}}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.Set(eventKey("m", 1), []byte{1, 2}, pebble.NoSync); err != nil {
@@ -203,7 +206,7 @@ func TestLeaderboardHeapPages(t *testing.T) {
 }
 
 func TestEventEntityValue(t *testing.T) {
-	e := Event{123, "m", -2.5, map[string]string{"clan:id": "a:ß", "noise": "long tag", "empty": ""}}
+	e := Event{Timestamp: 123, Metric: "m", Value: -2.5, Tags: map[string]string{"clan:id": "a:ß", "noise": "long tag", "empty": ""}}
 	binary, _ := encodeEventValue(e)
 	legacy, _ := json.Marshal(e)
 	for _, data := range [][]byte{binary, legacy} {
@@ -231,7 +234,7 @@ func TestEventEntityValue(t *testing.T) {
 }
 
 func FuzzEventEntityValue(f *testing.F) {
-	data, _ := encodeEventValue(Event{1, "m", 2, map[string]string{"clan": "a", "other": "b"}})
+	data, _ := encodeEventValue(Event{Timestamp: 1, Metric: "m", Value: 2, Tags: map[string]string{"clan": "a", "other": "b"}})
 	f.Add(data, "clan")
 	f.Add([]byte(`{"Value":2,"Tags":{"clan":"x"}}`), "clan")
 	f.Fuzz(func(t *testing.T, data []byte, tag string) {

@@ -78,6 +78,7 @@ func (e *Executor) executeWriteBatch(queries []*Query) (*BatchResult, error) {
 		type scoreState struct {
 			initial, current float64
 			changed          bool
+			history          aggregates.ScoreHistory
 		}
 		scores := map[scoreKey]scoreState{}
 		for _, i := range valid {
@@ -97,6 +98,7 @@ func (e *Executor) executeWriteBatch(queries []*Query) (*BatchResult, error) {
 			// Validate every board before staging any part of this event. An
 			// overflowing board fails only its item, with no partial named scores.
 			next := make(map[scoreKey]float64, len(boards[i]))
+			event := newWriteEvent(q, len(boards[i]))
 			for board, entity := range boards[i] {
 				key := scoreKey{aggregates.BoardMetric(q.Metric, board), entity}
 				state, ok := scores[key]
@@ -107,7 +109,11 @@ func (e *Executor) executeWriteBatch(queries []*Query) (*BatchResult, error) {
 					if err != nil {
 						return err
 					}
-					state = scoreState{initial: current, current: current}
+					history, err := e.lb.HistoryForWrite(key.metric, key.entity, current)
+					if err != nil {
+						return err
+					}
+					state = scoreState{initial: current, current: current, history: history}
 					scores[key] = state
 				}
 				value := state.current + q.Value
@@ -115,15 +121,19 @@ func (e *Executor) executeWriteBatch(queries []*Query) (*BatchResult, error) {
 					fail(i, fmt.Errorf("leaderboard value must be finite"))
 					break
 				}
+				if state.history.Count == math.MaxUint64 {
+					fail(i, fmt.Errorf("leaderboard contribution count overflow"))
+					break
+				}
 				if value == 0 {
 					value = 0
 				}
 				next[key] = value
+				event.Leaderboard.Targets[board] = storage.LeaderboardTarget{Entity: entity, Generation: state.history.Generation}
 			}
 			if failed[i] {
 				continue
 			}
-			event := storage.Event{Metric: q.Metric, Timestamp: q.Timestamp, Value: q.Value, Tags: q.Tags}
 			staging := time.Now()
 			err := e.store.StageEvent(batch, event)
 			timing.EventStage += time.Since(staging)
@@ -133,6 +143,7 @@ func (e *Executor) executeWriteBatch(queries []*Query) (*BatchResult, error) {
 			for key, value := range next {
 				state := scores[key]
 				state.current, state.changed = value, true
+				state.history.Count++
 				scores[key] = state
 			}
 			if q.IsReplica && q.OperationID != "" {
@@ -151,6 +162,9 @@ func (e *Executor) executeWriteBatch(queries []*Query) (*BatchResult, error) {
 				continue
 			}
 			if err := e.lb.StageValueFromCurrent(batch, key.metric, key.entity, state.initial, state.current, false); err != nil {
+				return err
+			}
+			if err := e.lb.StageHistory(batch, key.metric, key.entity, state.history); err != nil {
 				return err
 			}
 		}

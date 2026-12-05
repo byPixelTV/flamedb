@@ -168,7 +168,7 @@ for (const metric of await db.listMetrics()) {
 }
 ```
 
-A tag filter alone does not change all-time leaderboard scores: stored events do not record the `lb` entity, and SET can independently override its score. To reset a known entity, combine the filter with `leaderboardEntity`; this removes that **entire** all-time entry regardless of the event filter/time range, atomically with the matching events for this metric. It does not subtract event values or infer entity IDs from tag values.
+A tag filter alone leaves all-time scores unchanged. To remove an entire all-time entry while deleting matching events, pass `leaderboardEntity`. To retract just the active contributions of the deleted events, pass `syncLeaderboard: true`. For historical data written before contributions were recorded, you can also pass `legacyEntityTag: "player"` when that tag was used as the entity ID in the default leaderboard. Results report changed scores and historical events with an unknown association through `scores_adjusted` and `unmapped_events` when nonzero.
 
 The loop across metrics is not an atomic cluster-wide operation. Stop concurrent writes for the player during a complete reset; new events may otherwise arrive during or after it. Errors propagate, and completed metric deletions are not rolled back. The server uses the existing primary routing and replication path; default replication remains asynchronous. Protocol callers can request `QUORUM`.
 
