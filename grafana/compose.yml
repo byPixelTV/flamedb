@@ -1,6 +1,6 @@
 services:
   grafana:
-    image: grafana/grafana:13.2.4
+    image: grafana/grafana:13.3.2
     ports:
       - "127.0.0.1:3300:3000"
     environment:

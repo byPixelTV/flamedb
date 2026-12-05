@@ -1,5 +1,7 @@
 {
-  "name": "flamedb-datasource", "version": "0.1.0", "private": true,
+  "name": "flamedb-datasource",
+  "version": "0.1.0",
+  "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && webpack --mode production && node scripts/build.mjs",
@@ -7,13 +9,23 @@
     "demo": "node scripts/demo.mjs"
   },
   "dependencies": {
-    "@grafana/data": "13.2.4", "@grafana/runtime": "13.2.4", "@grafana/ui": "13.2.4",
-    "react": "19.0.0", "react-dom": "19.0.0"
+    "@grafana/data": "13.3.2",
+    "@grafana/runtime": "13.3.2",
+    "@grafana/ui": "13.3.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.0.0", "@types/react-dom": "19.0.0",
-    "copy-webpack-plugin": "13.0.1", "ts-loader": "9.5.4", "typescript": "5.9.3",
-    "webpack": "5.102.1", "webpack-cli": "6.0.1"
+    "@swc/core": "1.16.30",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "copy-webpack-plugin": "14.0.0",
+    "swc-loader": "0.2.7",
+    "typescript": "7.0.2",
+    "webpack": "5.113.0",
+    "webpack-cli": "7.3.1"
+  },
+  "overrides": {
+    "dompurify": "3.5.1"
   }
 }
-

@@ -27,13 +27,13 @@ A queued deadline expires without sending the command or interrupting another ca
 ## Install
 
 ```bash
-npm install flamedb
+npm install flamedb-typescript-sdk
 ```
 
 ## Usage
 
 ```typescript
-import FlameDB from "flamedb";
+import { FlameDB } from "flamedb-typescript-sdk";
 
 const db = new FlameDB({
   host: "127.0.0.1",
@@ -75,6 +75,10 @@ const groups = await db.groupLeaderboard("kills", [
 // stats (cardinality)
 const stats = await db.stats("kills", ["player", "region"]);
 
+const totals = await db.getGrouped("kills", ["player"], { groupBy: "1h", aggregate: "SUM" });
+const topology = await db.topology();
+const diagnostics = await db.execute('CLUSTER {"type":"CLUSTER_REPLICATION_STATS"}');
+
 // cleanup
 db.disconnect();
 ```
@@ -101,12 +105,15 @@ db.disconnect();
 | `disconnect()` | Close all connections and reject active/queued calls |
 | `write(metric, value, opts?)` | Write a single event |
 | `writeBatch(items)` | Write multiple events in one command |
-| `set(metric, value, entity?)` | Set absolute leaderboard value |
+| `set(metric, value, entityOrOptions?)` | Set an absolute score for the default board or selected named boards |
 | `delete(metric, opts?)` | Delete leaderboard entry or events |
-| `get(metrics, opts?)` | Fetch raw events |
-| `leaderboard(metric, opts?)` | Fetch sorted leaderboard |
-| `groupLeaderboard(metric, groups, opts?)` | Ad-hoc group leaderboard |
+| `get(metrics, opts?)` | Fetch raw events or an aggregate |
+| `getGrouped(metric, tags, opts)` | Fetch grouped buckets or the last value per group |
+| `leaderboard(metric, opts?)` | Fetch an all-time or windowed leaderboard |
+| `groupLeaderboard(metric, groups, opts?)` | Fetch an all-time or windowed group leaderboard |
 | `stats(metric, tags)` | Cardinality stats |
+| `topology()` | Fetch cluster nodes, routing and read policy |
+| `execute(query)` | Run one protocol query using the configured API key's permissions |
 
 
 ### Exact nanosecond timestamps (Node.js >= 22)

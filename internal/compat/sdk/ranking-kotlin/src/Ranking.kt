@@ -7,6 +7,8 @@ fun main(args: Array<String>) = runBlocking {
     val metric = args[1]+".kotlin"
     val cfg = FlameDBConfig(args[0].substringBeforeLast(':'),args[0].substringAfterLast(':').toInt(),"compat-key",timeoutMs=10_000)
     FlameDB.connect(cfg).use { db ->
+        check(db.topology().replicationFactor == 1)
+        check("aggregate" in db.execute("GET $metric COUNT"))
         for (entity in listOf("b","a","zero")) db.write(metric,if (entity=="zero") 0.0 else 5.0,WriteOptions(leaderboardEntity=entity,leaderboardEntities=mapOf("team" to entity),tags=mapOf("player" to entity),timestampNs=1704067200000000001L+entity[0].code))
         check(db.getRank(metric,"b")==2L); check(db.getScore(metric,"zero")==0.0)
         check(db.getRank(metric,"missing")==null); check(db.getScore(metric,"missing")==null)

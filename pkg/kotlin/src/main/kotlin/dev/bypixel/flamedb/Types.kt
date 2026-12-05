@@ -12,6 +12,21 @@ import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonPrimitive
 
+internal const val topologyCommand = """CLUSTER {"type":"CLUSTER_TOPOLOGY"}"""
+
+@Serializable
+data class ClusterNode(val id: String, val addr: String)
+
+@Serializable
+data class ClusterTopology(
+    val cluster: String,
+    val self: ClusterNode,
+    val nodes: List<ClusterNode>,
+    @SerialName("replication_factor") val replicationFactor: Int,
+    @SerialName("virtual_nodes") val virtualNodes: Int,
+    @SerialName("read_policy") val readPolicy: String,
+)
+
 // ─── Custom serializer for inconsistent API number formats ──────────────────────────────
 
 object FlexibleDoubleSerializer : KSerializer<Double> {

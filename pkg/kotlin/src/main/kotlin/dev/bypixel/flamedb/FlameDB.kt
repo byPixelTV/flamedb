@@ -43,6 +43,21 @@ class FlameDB private constructor(private val cfg: FlameDBConfig) : AutoCloseabl
 
     private suspend fun command(lines: List<String>): JsonObject = transport.command(lines)
     private suspend fun command(line: String): JsonObject = command(listOf(line))
+
+    /** Execute a single protocol query. The server enforces the API key's permissions. */
+    suspend fun execute(query: String): JsonObject {
+        require(query.none { it in "\r\n\u0000\u001f" }) { "invalid command framing" }
+        val line = query.trim()
+        val name = line.takeWhile { !it.isWhitespace() }.uppercase()
+        require(name.isNotEmpty() && name != "AUTH" && name != "WRITE_BATCH") { "expected a single-line query" }
+        return command(line)
+    }
+
+    suspend fun topology(): ClusterTopology = command(topologyCommand) { response ->
+        json.decodeFromJsonElement<ClusterTopology>(response).also {
+            check(it.cluster == "ok" && it.self.id.isNotEmpty()) { "invalid cluster topology" }
+        }
+    }
     private suspend fun <T> command(line: String, decode: (JsonObject) -> T): T = transport.command(listOf(line), decode)
 
     // Keep ranking decoding inside the normal transport's validation boundary,

@@ -144,14 +144,13 @@ repositories {
     maven("https://repo.bypixel.dev/snapshots/")
 }
 dependencies {
-    implementation("dev.bypixel:flamedb-kotlin-sdk:0.1.1-dev.44")
+    implementation("dev.bypixel:flamedb-kotlin-sdk:0.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 }
 ```
 
-This is the SDK version resolved and verified by the EraMC integration. The older
-`0.1.0` dependency does not provide the buffered API shown above. This adoption
-does not publish a new SDK release.
+Use the releases repository for stable versions. The snapshots repository is
+needed only when depending on a development build.
 
 ## Usage
 
@@ -323,6 +322,8 @@ amortize the round-trip cost.
 | `get(vararg metrics, opts?)` | GET raw events or aggregates |
 | `getSum/getCount/getAvg(metrics, opts?)` | GET aggregate helpers |
 | `getSeries(groupBy, metrics, aggregate?, opts?)` | GET GROUP BY helpers |
+| `topology()` | Fetch the current cluster topology |
+| `execute(query)` | Run one protocol command with a JSON object response and the configured API key's permissions |
 | `Aggregate` | Aggregate operators: SUM, COUNT, AVG |
 | `leaderboard(metric, opts?)` | LEADERBOARD sorted entries |
 | `groupLeaderboard(metric, groups, opts?)` | GROUP_LEADERBOARD |

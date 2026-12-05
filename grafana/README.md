@@ -4,7 +4,7 @@ Visual query builder for FlameDB's TCP protocol. Supports metric discovery, equa
 
 ## Build on Windows
 
-Requires Node.js 22+, Go 1.26.5+, and Grafana 13.2+. From this directory:
+Requires Node.js 22+, Go 1.27.4+, and Grafana 13.2+. From this directory:
 
 ```powershell
 npm.cmd ci

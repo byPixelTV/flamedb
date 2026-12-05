@@ -30,6 +30,11 @@ Queued cancellation never sends the command or interrupts another caller's socke
 go get github.com/byPixelTV/flamedb/pkg/go
 ```
 
+`db.Topology(ctx)` returns cluster nodes and routing settings. Use
+`db.Execute(ctx, query)` for additional single-line protocol commands with an
+object response. It returns each JSON field as `json.RawMessage` and uses the
+configured API key's permissions.
+
 ## Usage
 
 ```go

@@ -28,6 +28,10 @@ func main() {
 	defer db.Close()
 	ctx := context.Background()
 	metric := os.Args[2] + ".go"
+	topology, err := db.Topology(ctx)
+	check(topology != nil && topology.ReplicationFactor == 1, err)
+	_, err = db.Execute(ctx, "GET "+metric+" COUNT")
+	check(true, err)
 	for _, entity := range []string{"b", "a", "zero"} {
 		value := 5.0
 		if entity == "zero" {

@@ -1,8 +1,8 @@
 import java.io.ByteArrayOutputStream
 
 plugins {
-    kotlin("jvm") version "2.4.20"
-    kotlin("plugin.serialization") version "2.4.20"
+    kotlin("jvm") version "2.5.0"
+    kotlin("plugin.serialization") version "2.5.0"
     `maven-publish`
 }
 
@@ -100,7 +100,7 @@ fun computeVersion(): String {
 }
 
 group = "dev.bypixel"
-val calculatedVersion = computeVersion()
+val calculatedVersion = providers.environmentVariable("FLAMEDB_SDK_VERSION").orNull ?: computeVersion()
 version = calculatedVersion
 rootProject.version = calculatedVersion
 
@@ -112,7 +112,7 @@ dependencies {
     // coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     // JSON serialization
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")

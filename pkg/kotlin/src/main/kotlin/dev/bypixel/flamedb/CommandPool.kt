@@ -157,8 +157,8 @@ internal class CommandPool(private val cfg: FlameDBConfig, private val json: Jso
     suspend fun <T> command(lines: List<String>, decode: (JsonObject) -> T): T {
         require(lines.isNotEmpty()) { "empty command" }
         lines.forEach { require(it.none { c -> c in "\r\n\u0000\u001f" }) { "invalid command framing" } }
-        val name = lines.first().substringBefore(' ')
-        val state = RequestState(name, name in readCommands)
+        val name = lines.first().takeWhile { !it.isWhitespace() }.uppercase()
+        val state = RequestState(name, name in readCommands || lines.first() == topologyCommand)
         val pool = if (state.read) reads else writes
         val started = System.nanoTime()
         val deadline = started + cfg.timeoutMs * 1_000_000L

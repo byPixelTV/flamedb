@@ -34,7 +34,7 @@ func TestFrozenLegacySDKsAgainstPebble(t *testing.T) {
 	})
 	t.Run("TypeScript", func(t *testing.T) {
 		output := t.TempDir()
-		compiler := filepath.Join(root, "pkg", "typescript", "node_modules", "typescript", "lib", "tsc.js")
+		compiler := filepath.Join(root, "pkg", "typescript", "node_modules", "typescript", "bin", "tsc")
 		source := filepath.Join(frozen, "pkg", "typescript", "src", "index.ts")
 		runConsumer(t, output, "", "node", compiler, "--target", "ES2020", "--module", "NodeNext", "--moduleResolution", "NodeNext", "--types", "node", "--typeRoots", filepath.Join(root, "pkg", "typescript", "node_modules", "@types"), "--skipLibCheck", "--outDir", output, source)
 		runConsumer(t, sdk, "FROZEN_TYPESCRIPT_SDK_OK", "node", filepath.Join(sdk, "typescript.cjs"), filepath.Join(output, "index.js"), addr, prefix+"ts", mode)
@@ -73,7 +73,7 @@ func TestFrozenRawEventSDKBaselineLimitation(t *testing.T) {
 	t.Logf("frozen server raw event: %v", row)
 	t.Run("TypeScript", func(t *testing.T) {
 		output := t.TempDir()
-		runConsumer(t, output, "", "node", filepath.Join(root, "pkg", "typescript", "node_modules", "typescript", "lib", "tsc.js"), "--target", "ES2020", "--module", "NodeNext", "--moduleResolution", "NodeNext", "--types", "node", "--typeRoots", filepath.Join(root, "pkg", "typescript", "node_modules", "@types"), "--skipLibCheck", "--outDir", output, filepath.Join(frozen, "pkg", "typescript", "src", "index.ts"))
+		runConsumer(t, output, "", "node", filepath.Join(root, "pkg", "typescript", "node_modules", "typescript", "bin", "tsc"), "--target", "ES2020", "--module", "NodeNext", "--moduleResolution", "NodeNext", "--types", "node", "--typeRoots", filepath.Join(root, "pkg", "typescript", "node_modules", "@types"), "--skipLibCheck", "--outDir", output, filepath.Join(frozen, "pkg", "typescript", "src", "index.ts"))
 		expectConsumerFailure(t, sdk, "undefined", "node", filepath.Join(sdk, "typescript.cjs"), filepath.Join(output, "index.js"), addr, prefix+"ts", "raw-only")
 	})
 	t.Run("Kotlin", func(t *testing.T) {

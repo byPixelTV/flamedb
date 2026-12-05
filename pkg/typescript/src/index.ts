@@ -67,6 +67,8 @@ export interface DeleteResult {
 }
 export interface DeleteOptions {
   leaderboardEntity?: string;
+  leaderboardEntities?: Record<string, string>;
+  quorum?: boolean;
   from?: Date;
   to?: Date;
   where?: Record<string, string>;
@@ -107,6 +109,8 @@ export interface WriteOptions {
 }
 
 export interface GetOptions {
+  aggregate?: "SUM" | "COUNT" | "AVG";
+  groupBy?: string;
   where?: Record<string, string>;
   from?: Date;
   to?: Date;
@@ -125,17 +129,37 @@ export interface GetResult {
 }
 
 export interface LeaderboardOptions {
+  from?: Date;
+  to?: Date;
+  entityTag?: string;
   limit?: number;
   offset?: number;
   board?: string;
 }
 
-/** Selects an all-time board or a half-open event window. */
-export interface RankingOptions extends LeaderboardOptions {
-  from?: Date;
-  to?: Date;
-  entityTag?: string;
+export type GroupedOptions = Pick<GetOptions, "where" | "from" | "to"> & (
+  { last: true; groupBy?: never; aggregate?: never; points?: never } |
+  { last?: false; groupBy: string; aggregate?: GetOptions["aggregate"]; points?: number }
+);
+
+export interface GroupedResult {
+  interval_ns: number;
+  series?: { tags: Record<string, string>; points: SeriesPoint[] }[];
+  latest?: { tags: Record<string, string>; ts: number; tsNs?: bigint; value: number }[];
 }
+
+export interface ClusterNode { id: string; addr: string }
+export interface ClusterTopology {
+  cluster: string;
+  self: ClusterNode;
+  nodes: ClusterNode[];
+  replication_factor: number;
+  virtual_nodes: number;
+  read_policy: string;
+}
+
+/** Selects an all-time board or a half-open event window. */
+export interface RankingOptions extends LeaderboardOptions {}
 
 /** Global one-based ordinal rank in the selected leaderboard's tie order. */
 export interface RankedEntry {
@@ -391,8 +415,8 @@ export class FlameDB {
   private async command(input: string | string[]): Promise<unknown> {
     const lines = typeof input === "string" ? [input] : input;
     lines.forEach(validateLine);
-    const command = lines[0].split(" ", 1)[0];
-    const read = ["GET", "LEADERBOARD", "GROUP_LEADERBOARD", "STATS", "METRICS", "PREVIEW_DELETE", "RANK", "SCORE", "AROUND", "LEADERBOARD_COUNT"].includes(command);
+    const command = lines[0].split(/\s/, 1)[0].toUpperCase();
+    const read = lines[0] === topologyCommand || ["GET", "LEADERBOARD", "GROUP_LEADERBOARD", "STATS", "METRICS", "PREVIEW_DELETE", "RANK", "SCORE", "AROUND", "LEADERBOARD_COUNT"].includes(command);
     const started = performance.now();
     let admitted: number | undefined;
     let success = false;
@@ -417,6 +441,37 @@ export class FlameDB {
     this.readPool?.close();
     this.writePool?.close();
     this.readPool = this.writePool = null;
+  }
+
+  /** Execute one protocol command. Use writeBatch for multiline writes. */
+  async execute<T = unknown>(query: string): Promise<T> {
+    validateLine(query);
+    const line = query.trim();
+    if (!line || /^(WRITE_BATCH|AUTH)(?:\s|$)/i.test(line)) throw new Error("Expected a single-line query");
+    return await this.command(line) as T;
+  }
+
+  async topology(): Promise<ClusterTopology> {
+    const result = await this.execute<ClusterTopology>(topologyCommand);
+    if (result.cluster !== "ok" || !result.self || !Array.isArray(result.nodes)) throw new Error("Invalid cluster topology");
+    return result;
+  }
+
+  async getGrouped(metric: string, tags: string[], options: GroupedOptions): Promise<GroupedResult> {
+    if (!tags.length || tags.length > 8 || new Set(tags).size !== tags.length) throw new Error("Expected 1–8 distinct grouping tags");
+    const parts = [`GET ${identifier(metric)} TAGS ${tags.map(identifier).join(",")}`, ...readSelection(options)];
+    if (options.last) parts.push("LAST");
+    else {
+      if (options.aggregate) parts.push(aggregation(options.aggregate));
+      parts.push("GROUP BY", identifier(options.groupBy));
+      if (options.points !== undefined) {
+        if (!Number.isInteger(options.points) || options.points < 1 || options.points > 20000) throw new Error("Invalid grouped point limit");
+        parts.push("POINTS", String(options.points));
+      }
+    }
+    const result = await this.execute<{ grouped?: GroupedResult }>(parts.join(" "));
+    if (!result.grouped) throw new Error("Missing grouped result");
+    return result.grouped;
   }
 
   // ─── Write ──────────────────────────────────────────────────────────────────
@@ -481,11 +536,10 @@ export class FlameDB {
   async set(
     metric: string,
     value: number,
-    leaderboardEntity?: string,
+    target?: string | Pick<WriteOptions, "leaderboardEntity" | "leaderboardEntities">,
   ): Promise<void> {
-    let cmd = `SET ${identifier(metric)} ${finite(value)}`;
-    if (leaderboardEntity !== undefined) cmd += ` lb=${JSON.stringify(leaderboardEntity)}`;
-    await this.command(cmd);
+    const options = typeof target === "string" ? { leaderboardEntity: target } : target ?? {};
+    await this.command([`SET ${identifier(metric)} ${finite(value)}`, ...boardTargets(options)].join(" "));
   }
 
   // ─── Delete ─────────────────────────────────────────────────────────────────
@@ -501,9 +555,9 @@ export class FlameDB {
       if (!clauses) throw new Error("delete filter must not be empty");
       parts.push(`WHERE ${clauses}`);
     }
-    if (options.leaderboardEntity !== undefined) {
-      parts.push(`lb=${JSON.stringify(options.leaderboardEntity)}`);
-    }
+    parts.push(...boardTargets(options));
+    if (options.quorum && options.dryRun) throw new Error("Dry run cannot use quorum");
+    if (options.quorum) parts.push("QUORUM");
     if (options.from) parts.push(`FROM ${fmtDate(options.from)}`);
     if (options.to) parts.push(`TO ${fmtDate(options.to)}`);
     const response = await this.command(parts.join(" ")) as {delete?: DeleteResult};
@@ -518,7 +572,7 @@ export class FlameDB {
   async deleteByTags(where: Record<string, string>, options: Omit<DeleteOptions, "where"> = {}): Promise<DeleteByTagsResult> {
     if (!Object.keys(where).length) throw new Error("delete filter must not be empty");
     Object.keys(where).forEach(identifier);
-    const keys = await this.listMetrics(options.leaderboardEntity !== undefined ? {} : where);
+    const keys = await this.listMetrics(boardTargets(options).length ? {} : where);
     const report: DeleteByTagsResult = {dry_run: options.dryRun ?? false, events: 0, leaderboard_entries: 0, metrics: []};
     for (const metric of keys) {
       try {
@@ -540,7 +594,10 @@ export class FlameDB {
     options: GetOptions = {},
   ): Promise<GetResult> {
     const metricStr = Array.isArray(metrics) ? metrics.map(identifier).join(",") : identifier(metrics);
+    if (!metricStr) throw new Error("At least one metric is required");
     const parts = [`GET ${metricStr}`];
+    if (options.aggregate) parts.push(aggregation(options.aggregate));
+    if (options.groupBy) parts.push("GROUP BY", identifier(options.groupBy));
 
     if (options.where && Object.keys(options.where).length > 0) {
       const clauses = Object.entries(options.where)
@@ -564,7 +621,7 @@ export class FlameDB {
     options: LeaderboardOptions = {},
   ): Promise<LeaderboardEntry[]> {
     const parts = [`LEADERBOARD ${identifier(metric)}`];
-    if (options.board !== undefined) parts.push(`BOARD ${identifier(options.board)}`);
+    parts.push(...leaderboardSelection(options));
     if (options.limit !== undefined) parts.push(`LIMIT ${options.limit}`);
     if (options.offset !== undefined) parts.push(`OFFSET ${options.offset}`);
     const result = (await this.command(parts.join(" "))) as {
@@ -648,7 +705,7 @@ export class FlameDB {
     options: LeaderboardOptions = {},
   ): Promise<GroupLeaderboardEntry[]> {
     const parts = [`GROUP_LEADERBOARD ${identifier(metric)}`];
-    if (options.board !== undefined) parts.push(`BOARD ${identifier(options.board)}`);
+    parts.push(...leaderboardSelection(options));
     for (const g of groups) {
       parts.push(`GROUP ${JSON.stringify(`${g.name}:${g.members.join(",")}`)}`);
     }
@@ -678,7 +735,38 @@ export class FlameDB {
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function fmtDate(d: Date): string {
-  return d.toISOString().slice(0, 10); // YYYY-MM-DD
+  return d.toISOString();
+}
+
+const topologyCommand = 'CLUSTER {"type":"CLUSTER_TOPOLOGY"}';
+
+function readSelection(options: Pick<GetOptions, "where" | "from" | "to">): string[] {
+  const parts: string[] = [];
+  const clauses = Object.entries(options.where ?? {}).map(([key, value]) => `${identifier(key)}=${JSON.stringify(value)}`);
+  if (clauses.length) parts.push("WHERE", clauses.join(" AND "));
+  if (options.from) parts.push("FROM", fmtDate(options.from));
+  if (options.to) parts.push("TO", fmtDate(options.to));
+  return parts;
+}
+
+function leaderboardSelection(options: LeaderboardOptions): string[] {
+  const windowed = options.from !== undefined || options.to !== undefined;
+  if (windowed && (options.board !== undefined || options.entityTag === undefined)) throw new Error("Windowed leaderboards require entityTag and cannot select a named board");
+  const parts = readSelection(options);
+  if (options.board !== undefined) parts.push("BOARD", identifier(options.board));
+  if (windowed) parts.push("ENTITY", identifier(options.entityTag!));
+  return parts;
+}
+
+function boardTargets(options: Pick<WriteOptions, "leaderboardEntity" | "leaderboardEntities">): string[] {
+  const parts = Object.entries(options.leaderboardEntities ?? {}).map(([board, entity]) => `lb.${identifier(board)}=${JSON.stringify(entity)}`);
+  if (options.leaderboardEntity !== undefined) parts.unshift(`lb=${JSON.stringify(options.leaderboardEntity)}`);
+  return parts;
+}
+
+function aggregation(value: NonNullable<GetOptions["aggregate"]>): string {
+  if (value !== "SUM" && value !== "COUNT" && value !== "AVG") throw new Error("Invalid aggregate");
+  return value;
 }
 
 export default FlameDB;

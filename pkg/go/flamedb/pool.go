@@ -105,8 +105,12 @@ func (c *Client) commandMulti(parent context.Context, lines []string) (result ma
 		return nil, fmt.Errorf("flamedb: client closed")
 	}
 	started := time.Now()
-	name := strings.Fields(lines[0])[0]
-	read := isReadCommand(name)
+	fields := strings.Fields(lines[0])
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("flamedb: empty command")
+	}
+	name := strings.ToUpper(fields[0])
+	read := isReadCommand(name) || lines[0] == topologyCommand
 	pool := c.writes
 	if read {
 		pool = c.reads
