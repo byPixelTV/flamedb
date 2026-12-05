@@ -1,6 +1,6 @@
 # Gates: Server-side grouped reads for Grafana
 
-OWNS: internal/query/**, internal/storage/scan.go, internal/server/grouped_test.go, grafana/pkg/plugin/**, grafana/scripts/**, grafana/README.md, grafana/patches/grouped-history.patch, GROUPED_READ_GATES.md, scripts/check-grouped-query.cjs
+OWNS: internal/query/**, internal/storage/scan.go, internal/server/grouped_test.go, grafana/pkg/plugin/**, grafana/scripts/**, grafana/README.md, GROUPED_READ_GATES.md, scripts/check-grouped-query.cjs
 
 Scope: Stream grouped histories and latest-per-group snapshots on FlameDB, bound output rather than scanned raw events, use compact results in Grafana, preserve global time ranges, and verify histories beyond the old scan limit.
 
