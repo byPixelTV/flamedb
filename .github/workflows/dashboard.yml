@@ -35,8 +35,15 @@ jobs:
       - name: Build and start the dashboard image
         run: |
           docker build --file dashboard/Dockerfile --tag flamedb-dashboard:ci .
-          container=$(docker run --rm --detach -p 127.0.0.1::3000 flamedb-dashboard:ci)
-          trap 'docker logs "$container"; docker stop "$container"' EXIT
+          container=$(docker run --detach -p 127.0.0.1::3000 flamedb-dashboard:ci)
+          cleanup() {
+            if [ "$?" -ne 0 ]; then
+              docker logs "$container" >&2 || true
+            fi
+            docker rm --force "$container" >/dev/null || true
+          }
+          trap cleanup EXIT
           address=$(docker port "$container" 3000/tcp)
-          curl --retry 20 --retry-connrefused --retry-delay 1 --fail --silent --show-error "http://$address/" > "$RUNNER_TEMP/dashboard.html"
+          curl --retry 20 --retry-all-errors --retry-delay 1 --retry-max-time 30 --max-time 5 \
+            --fail --silent --show-error --output "$RUNNER_TEMP/dashboard.html" "http://$address/"
           grep -q 'Connect to FlameDB' "$RUNNER_TEMP/dashboard.html"
