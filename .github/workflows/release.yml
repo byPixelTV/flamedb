@@ -219,6 +219,32 @@ jobs:
             VERSION=${{ needs.prepare.outputs.version }}
           tags: ${{ steps.dockertags.outputs.tags }}
 
+      - name: Set dashboard image tags
+        id: dashboardtags
+        shell: bash
+        env:
+          SERVER_IMAGE: ${{ steps.dockertags.outputs.image }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          IS_RELEASE: ${{ needs.prepare.outputs.is_release }}
+        run: |
+          set -euo pipefail
+          IMAGE="${SERVER_IMAGE}-dashboard"
+          TAGS="${IMAGE}:${VERSION}"
+          if [[ "$IS_RELEASE" == true ]]; then
+            TAGS="${TAGS}"$'\n'"${IMAGE}:latest"
+          elif [[ "$GITHUB_REF" == refs/heads/master ]]; then
+            TAGS="${TAGS}"$'\n'"${IMAGE}:dev"
+          fi
+          printf "tags<<EOF\n%s\nEOF\n" "$TAGS" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push dashboard image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: dashboard/Dockerfile
+          push: ${{ env.DRY_RUN != 'true' }}
+          tags: ${{ steps.dashboardtags.outputs.tags }}
+
   build_sdks:
     needs: [prepare, build]
     runs-on: ubuntu-latest

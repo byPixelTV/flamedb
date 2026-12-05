@@ -25,6 +25,7 @@ const (
 
 const (
 	QueryTypeMetrics          QueryType = "METRICS"
+	QueryTypeBoards           QueryType = "BOARDS"
 	QueryTypeGet              QueryType = "GET"
 	QueryTypeLeaderboard      QueryType = "LEADERBOARD"
 	QueryTypeWrite            QueryType = "WRITE"
@@ -38,6 +39,8 @@ type Query struct {
 	EntityID    string
 	Radius      int
 	DryRun      bool
+	ResetMetric bool
+	EditEvent   bool
 	OperationID string
 	Type        QueryType
 	Metric      string
@@ -86,6 +89,7 @@ type Result struct {
 	Ranking        *RankingResult              `json:"ranking,omitempty"`
 	Delete         *DeleteResult               `json:"delete,omitempty"`
 	MetricKeys     []string                    `json:"metric_keys,omitempty"`
+	Boards         []string                    `json:"boards,omitempty"`
 	Events         []storage.Event             `json:"events,omitempty"`
 	Metrics        map[string][]storage.Event  `json:"metrics,omitempty"`
 	Leaderboard    []types.LeaderboardEntry    `json:"leaderboard,omitempty"`

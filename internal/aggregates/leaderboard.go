@@ -248,6 +248,15 @@ func (l *Leaderboard) AtomicMutationMany(keys []string, fn func(*pebble.Batch) e
 	return l.AtomicMutationManyTimed(keys, fn, nil)
 }
 
+// AtomicReset excludes entity mutations for the duration of a metric reset.
+func (l *Leaderboard) AtomicReset(fn func(*pebble.Batch) error) error {
+	ordered := make([]int, len(l.mu))
+	for i := range ordered {
+		ordered[i] = i
+	}
+	return l.atomicMutation(ordered, fn, nil)
+}
+
 // MutationTiming separates synchronous commit from entity locking and staging.
 // Stage contains the callback's reads and writes; these are nested measurements.
 type MutationTiming struct {
@@ -255,10 +264,8 @@ type MutationTiming struct {
 }
 
 func (l *Leaderboard) AtomicMutationManyTimed(keys []string, fn func(*pebble.Batch) error, timing *MutationTiming) error {
-	var started time.Time
 	if timing != nil {
 		*timing = MutationTiming{}
-		started = time.Now()
 	}
 	indices := make(map[uint32]struct{}, len(keys))
 	for _, key := range keys {
@@ -271,6 +278,14 @@ func (l *Leaderboard) AtomicMutationManyTimed(keys []string, fn func(*pebble.Bat
 		ordered = append(ordered, int(index))
 	}
 	sort.Ints(ordered)
+	return l.atomicMutation(ordered, fn, timing)
+}
+
+func (l *Leaderboard) atomicMutation(ordered []int, fn func(*pebble.Batch) error, timing *MutationTiming) error {
+	var started time.Time
+	if timing != nil {
+		started = time.Now()
+	}
 	for _, index := range ordered {
 		l.mu[index].Lock()
 	}

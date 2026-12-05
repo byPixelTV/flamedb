@@ -194,6 +194,14 @@ func (s *Server) handleConn(conn net.Conn) {
 			continue
 		}
 
+		if strings.EqualFold(line, "AUTH_INFO") {
+			writeJSON(conn, map[string]interface{}{
+				"name": session.Name, "read": session.Can(auth.PermRead), "write": session.Can(auth.PermWrite),
+				"internal": session.Can(auth.PermInternal), "auth_enabled": s.auth.Enabled(),
+			})
+			continue
+		}
+
 		if strings.HasPrefix(line, "REPL_BATCH ") {
 			if !session.Can(auth.PermInternal) {
 				writeJSON(conn, map[string]string{"error": "internal permission required"})
@@ -361,7 +369,7 @@ func (s *Server) handleConn(conn net.Conn) {
 				writeJSON(conn, map[string]string{"error": "permission denied: write required"})
 				continue
 			}
-		case query.QueryTypeMetrics, query.QueryTypeGet, query.QueryTypeLeaderboard, query.QueryTypeStats, query.QueryTypeGroupLeaderboard, query.QueryTypeRank, query.QueryTypeScore, query.QueryTypeAround, query.QueryTypeLeaderboardCount:
+		case query.QueryTypeMetrics, query.QueryTypeBoards, query.QueryTypeGet, query.QueryTypeLeaderboard, query.QueryTypeStats, query.QueryTypeGroupLeaderboard, query.QueryTypeRank, query.QueryTypeScore, query.QueryTypeAround, query.QueryTypeLeaderboardCount:
 			if !session.Can(auth.PermRead) {
 				writeJSON(conn, map[string]string{"error": "permission denied: read required"})
 				continue
@@ -494,7 +502,7 @@ func (s *Server) handleConn(conn net.Conn) {
 
 		// For reads, select replicas in round-robin order.
 		switch q.Type {
-		case query.QueryTypeGet, query.QueryTypeLeaderboard, query.QueryTypeStats, query.QueryTypeGroupLeaderboard, query.QueryTypeRank, query.QueryTypeScore, query.QueryTypeAround, query.QueryTypeLeaderboardCount:
+		case query.QueryTypeGet, query.QueryTypeBoards, query.QueryTypeLeaderboard, query.QueryTypeStats, query.QueryTypeGroupLeaderboard, query.QueryTypeRank, query.QueryTypeScore, query.QueryTypeAround, query.QueryTypeLeaderboardCount:
 			readNode := s.cluster.GetReadNode(q.Metric)
 			if !q.ForceLocal && readNode.ID != s.cluster.Self.ID {
 				result, err := s.cluster.SendToNodeLocal(readNode, line)

@@ -250,6 +250,27 @@ func Parse(input string) (result *Query, err error) {
 			i += 3
 		}
 		return q, nil
+	case "SET_EVENT":
+		q.Type, q.EditEvent = QueryTypeSet, true
+		if len(tokens) < 4 || len(tokens) > 5 {
+			return nil, fmt.Errorf("SET_EVENT requires metric, timestamp and value")
+		}
+		q.Metric = tokens[1]
+		q.Timestamp, err = strconv.ParseInt(tokens[2], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid event timestamp")
+		}
+		q.Value, err = strconv.ParseFloat(tokens[3], 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid event value")
+		}
+		if len(tokens) == 5 {
+			if !strings.EqualFold(tokens[4], "__replica") {
+				return nil, fmt.Errorf("unexpected SET_EVENT argument")
+			}
+			q.IsReplica = true
+		}
+		return q, nil
 	case "SET":
 		q.Type = QueryTypeSet
 		if len(tokens) < 3 {
@@ -326,6 +347,9 @@ func Parse(input string) (result *Query, err error) {
 			case "DRY_RUN":
 				q.DryRun = true
 				i++
+			case "RESET":
+				q.ResetMetric = true
+				i++
 			case "QUORUM":
 				q.Quorum = true
 				i++
@@ -379,6 +403,12 @@ func Parse(input string) (result *Query, err error) {
 		}
 		return q, nil
 
+	case "BOARDS":
+		if len(tokens) != 2 && !(len(tokens) == 3 && strings.EqualFold(tokens[2], "__LOCAL")) {
+			return nil, fmt.Errorf("BOARDS requires a metric")
+		}
+		q.Type, q.Metric, q.ForceLocal = QueryTypeBoards, tokens[1], len(tokens) == 3
+		return q, nil
 	case "GET":
 		q.Type = QueryTypeGet
 	case "LEADERBOARD":
@@ -728,6 +758,9 @@ func validateQuery(q *Query) error {
 	if q.Type == QueryTypeDelete && len(q.Tags) > 0 {
 		return fmt.Errorf("DELETE supports WHERE, lb and time ranges only")
 	}
+	if q.ResetMetric && (len(q.Where) > 0 || q.UpdateLB || len(q.LBEntities) > 0 || q.From != 0 || q.To != 0) {
+		return fmt.Errorf("RESET cannot be combined with event or leaderboard selectors")
+	}
 	for board, entity := range q.LBEntities {
 		if board == "" || strings.ContainsAny(board, ":=\" \t\x1f") || entity == "" {
 			return fmt.Errorf("invalid leaderboard board or entity")
@@ -742,7 +775,10 @@ func validateQuery(q *Query) error {
 	if q.UpdateLB && q.LBEntityID == "" {
 		return fmt.Errorf("lb requires an entity")
 	}
-	if q.Type == QueryTypeSet && !q.UpdateLB && len(q.LBEntities) == 0 {
+	if q.EditEvent && q.Timestamp <= 0 {
+		return fmt.Errorf("event SET requires a positive timestamp and a value")
+	}
+	if q.Type == QueryTypeSet && !q.EditEvent && !q.UpdateLB && len(q.LBEntities) == 0 {
 		return fmt.Errorf("SET requires lb")
 	}
 	return nil

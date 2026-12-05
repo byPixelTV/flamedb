@@ -1,0 +1,15 @@
+**
+!dashboard
+!dashboard/package.json
+!dashboard/bun.lock
+!dashboard/vite.config.ts
+!dashboard/tsconfig.json
+!dashboard/toolchain.ts
+!dashboard/src
+!dashboard/src/**
+!dashboard/static
+!dashboard/static/**
+!pkg
+!pkg/typescript
+!pkg/typescript/src
+!pkg/typescript/src/**

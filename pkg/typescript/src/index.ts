@@ -1,4 +1,5 @@
 import * as net from "net";
+import * as tls from "tls";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -6,6 +7,8 @@ export interface FlameDBConfig {
   host: string;
   port: number;
   apiKey: string;
+  /** Optional TLS with standard certificate and hostname verification. */
+  tls?: { ca?: string; servername?: string };
   /** Total deadline including admission, connect/auth and socket I/O (default: 5000). */
   timeout?: number;
   /** Max pending commands per connection (default: 64). Further callers wait. */
@@ -27,7 +30,7 @@ export interface CommandTiming {
   success: boolean;
 }
 
-type ResolvedConfig = Required<Omit<FlameDBConfig, "onCommandTiming">> & Pick<FlameDBConfig, "onCommandTiming">;
+type ResolvedConfig = Required<Omit<FlameDBConfig, "onCommandTiming" | "tls">> & Pick<FlameDBConfig, "onCommandTiming" | "tls">;
 
 export interface Event {
   timestamp: number; // compatibility field; may lose nanosecond precision
@@ -73,6 +76,16 @@ export interface DeleteOptions {
   to?: Date;
   where?: Record<string, string>;
   dryRun?: boolean;
+  /** Clear all events and all-time boards. Cannot be combined with selectors. */
+  resetMetric?: boolean;
+}
+
+export interface AuthInfo {
+  name: string;
+  read: boolean;
+  write: boolean;
+  internal: boolean;
+  auth_enabled: boolean;
 }
 export interface MetricDeleteResult {
   metric: string;
@@ -189,7 +202,7 @@ export interface WriteBatchItem {
 // ─── Connection ────────────────────────────────────────────────────────────────
 
 class FlameConnection {
-  private socket = new net.Socket();
+  private socket: net.Socket;
   private buffer = "";
   private inbox: string[] = [];
   private queue: Array<{ resolve: (line: string) => void; reject: (err: Error) => void }> = [];
@@ -199,6 +212,12 @@ class FlameConnection {
   constructor(private config: ResolvedConfig) {
     if (!Number.isInteger(config.timeout) || config.timeout <= 0 || !Number.isInteger(config.pipelineSize) || config.pipelineSize < 1) throw new Error("Invalid connection limits");
     validateLine(config.apiKey);
+    this.socket = config.tls ? tls.connect({
+      host: config.host, port: config.port,
+      servername: config.tls.servername ?? (net.isIP(config.host) ? undefined : config.host),
+      ca: config.tls.ca,
+      rejectUnauthorized: true,
+    }) : new net.Socket();
     this.socket.setNoDelay(true);
     this.socket.setEncoding("utf8");
     this.socket.on("data", (chunk: string) => {
@@ -238,7 +257,7 @@ class FlameConnection {
     try {
       // Register before connecting: an immediate server greeting must not be lost.
       const challenge = this.recv();
-      this.socket.connect(this.config.port, this.config.host);
+      if (!this.config.tls) this.socket.connect(this.config.port, this.config.host);
       if (JSON.parse(await challenge).auth !== "required") throw new Error("Unexpected auth challenge");
       const response = this.recv();
       this.socket.write(`AUTH ${this.config.apiKey}\n`);
@@ -416,7 +435,7 @@ export class FlameDB {
     const lines = typeof input === "string" ? [input] : input;
     lines.forEach(validateLine);
     const command = lines[0].split(/\s/, 1)[0].toUpperCase();
-    const read = lines[0] === topologyCommand || ["GET", "LEADERBOARD", "GROUP_LEADERBOARD", "STATS", "METRICS", "PREVIEW_DELETE", "RANK", "SCORE", "AROUND", "LEADERBOARD_COUNT"].includes(command);
+    const read = lines[0] === topologyCommand || ["GET", "LEADERBOARD", "GROUP_LEADERBOARD", "STATS", "METRICS", "BOARDS", "PREVIEW_DELETE", "RANK", "SCORE", "AROUND", "LEADERBOARD_COUNT"].includes(command);
     const started = performance.now();
     let admitted: number | undefined;
     let success = false;
@@ -455,6 +474,15 @@ export class FlameDB {
     const result = await this.execute<ClusterTopology>(topologyCommand);
     if (result.cluster !== "ok" || !result.self || !Array.isArray(result.nodes)) throw new Error("Invalid cluster topology");
     return result;
+  }
+
+  async authInfo(): Promise<AuthInfo> {
+    return await this.execute<AuthInfo>("AUTH_INFO");
+  }
+
+  async listBoards(metric: string): Promise<string[]> {
+    const result = await this.execute<{boards?: string[]}>(`BOARDS ${identifier(metric)}`);
+    return result.boards ?? [];
   }
 
   async getGrouped(metric: string, tags: string[], options: GroupedOptions): Promise<GroupedResult> {
@@ -542,6 +570,10 @@ export class FlameDB {
     await this.command([`SET ${identifier(metric)} ${finite(value)}`, ...boardTargets(options)].join(" "));
   }
 
+  async setEventValue(metric: string, timestampNs: bigint, value: number): Promise<void> {
+    await this.command(`SET_EVENT ${identifier(metric)} ${timestampNs} ${finite(value)}`);
+  }
+
   // ─── Delete ─────────────────────────────────────────────────────────────────
 
   async delete(
@@ -550,6 +582,7 @@ export class FlameDB {
   ): Promise<DeleteResult> {
     const parts = [`DELETE ${identifier(metric)}`];
     if (options.dryRun) parts[0] = `PREVIEW_DELETE ${identifier(metric)}`;
+    if (options.resetMetric) parts.push("RESET");
     if (options.where !== undefined) {
       const clauses = Object.entries(options.where).map(([k, v]) => `${identifier(k)}=${JSON.stringify(v)}`).join(" AND ");
       if (!clauses) throw new Error("delete filter must not be empty");

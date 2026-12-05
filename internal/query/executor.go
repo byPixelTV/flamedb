@@ -35,6 +35,9 @@ func (e *Executor) Execute(q *Query) (*Result, error) {
 	case QueryTypeMetrics:
 		keys, err := e.ListMetrics(q.Where)
 		return &Result{MetricKeys: keys}, err
+	case QueryTypeBoards:
+		names, err := e.store.ListBoards(q.Metric)
+		return &Result{Boards: names}, err
 	case QueryTypeWrite:
 		return e.executeWrite(q)
 	case QueryTypeSet:
@@ -253,6 +256,13 @@ func (e *Executor) executeDelete(q *Query) (*Result, error) { return e.executeMu
 func (e *Executor) executeWrite(q *Query) (*Result, error)  { return e.executeMutation(q) }
 
 func (e *Executor) executeMutation(q *Query) (*Result, error) {
+	if q.ResetMetric && q.DryRun {
+		events, entries, err := e.store.ScanResetMetric(nil, q.Metric)
+		if err != nil {
+			return nil, err
+		}
+		return &Result{Delete: &DeleteResult{DryRun: true, Events: events, LeaderboardEntries: entries}}, nil
+	}
 	if q.Timestamp == 0 && q.Type == QueryTypeWrite {
 		q.Timestamp = e.nextTimestamp()
 	}
@@ -276,7 +286,7 @@ func (e *Executor) executeMutation(q *Query) (*Result, error) {
 	if q.IsReplica && q.OperationID != "" {
 		locks = append(locks, "repl-applied:"+q.OperationID)
 	}
-	err := e.lb.AtomicMutationMany(locks, func(batch *pebble.Batch) error {
+	mutate := func(batch *pebble.Batch) error {
 		receipt := []byte("repl-applied:" + q.OperationID)
 		if q.IsReplica && q.OperationID != "" {
 			_, closer, err := e.store.DB().Get(receipt)
@@ -304,12 +314,25 @@ func (e *Executor) executeMutation(q *Query) (*Result, error) {
 				}
 			}
 		case QueryTypeSet:
+			if q.EditEvent {
+				if err := e.store.StageEventValue(batch, q.Metric, q.Timestamp, q.Value); err != nil {
+					return err
+				}
+			}
 			for board, entity := range boards {
 				if err := e.lb.StageValue(batch, aggregates.BoardMetric(q.Metric, board), entity, q.Value, false); err != nil {
 					return err
 				}
 			}
 		case QueryTypeDelete:
+			if q.ResetMetric {
+				var err error
+				deleted.Events, deleted.LeaderboardEntries, err = e.store.ScanResetMetric(batch, q.Metric)
+				if err != nil {
+					return err
+				}
+				break
+			}
 			for board, entity := range boards {
 				metric := aggregates.BoardMetric(q.Metric, board)
 				exists, err := e.lb.Exists(metric, entity)
@@ -348,7 +371,13 @@ func (e *Executor) executeMutation(q *Query) (*Result, error) {
 		}
 		applied = true
 		return nil
-	})
+	}
+	var err error
+	if q.ResetMetric || q.EditEvent {
+		err = e.lb.AtomicReset(mutate)
+	} else {
+		err = e.lb.AtomicMutationMany(locks, mutate)
+	}
 	if err != nil {
 		return nil, err
 	}

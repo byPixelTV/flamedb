@@ -46,6 +46,10 @@ func (a *Auth) Validate(key string) (*Session, bool) {
 	return session, ok
 }
 
+func (a *Auth) Enabled() bool {
+	return !a.disabled
+}
+
 func (s *Session) Can(p Permission) bool {
 	return s.Permissions[p]
 }

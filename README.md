@@ -121,6 +121,10 @@ docker run --rm \
 - `:dev` -> master builds
 - `:<version>` -> pinned releases or snapshots
 
+### Management dashboard
+
+The [FlameDB Dashboard](dashboard/README.md) runs on Bun and provides API-key login, event browsing and editing, leaderboard management, and metric reset previews. The release workflow publishes it as `ghcr.io/bypixeltv/flamedb-dashboard`.
+
 ### Cluster (multi-node)
 
 Use `config2.yml`, `config3.yml`, `config4.yml` as templates. Set each node's:
