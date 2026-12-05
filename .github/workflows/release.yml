@@ -307,23 +307,27 @@ jobs:
     needs: [prepare, docker]
     runs-on: selfhosted
     steps:
+      - name: Set release artifact directory
+        shell: bash
+        run: echo "RELEASE_DIR=$RUNNER_TEMP/flamedb-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: dist
+          path: ${{ env.RELEASE_DIR }}/binaries
           pattern: flamedb-*
 
       - name: Download release notes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-notes
-          path: .
+          path: ${{ env.RELEASE_DIR }}
 
       - name: Download TypeScript SDK tarball
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: typescript-sdk
-          path: dist/typescript-sdk
+          path: ${{ env.RELEASE_DIR }}/sdk
 
       - name: Set release variables
         id: vars
@@ -348,11 +352,12 @@ jobs:
           tag_name: ${{ steps.vars.outputs.tag }}
           name: ${{ steps.vars.outputs.name }}
           prerelease: ${{ steps.vars.outputs.prerelease }}
-          body_path: RELEASE_NOTES.md
+          body_path: ${{ env.RELEASE_DIR }}/RELEASE_NOTES.md
           files: |
-            dist/**/*.tar.gz
-            dist/**/*.zip
-            dist/**/*.tgz
+            ${{ env.RELEASE_DIR }}/binaries/flamedb-linux-amd64/flamedb-${{ needs.prepare.outputs.version }}-linux-amd64.tar.gz
+            ${{ env.RELEASE_DIR }}/binaries/flamedb-darwin-amd64/flamedb-${{ needs.prepare.outputs.version }}-darwin-amd64.tar.gz
+            ${{ env.RELEASE_DIR }}/binaries/flamedb-windows-amd64/flamedb-${{ needs.prepare.outputs.version }}-windows-amd64.zip
+            ${{ env.RELEASE_DIR }}/sdk/flamedb-typescript-sdk-${{ needs.prepare.outputs.version }}.tgz
           fail_on_unmatched_files: true
           target_commitish: ${{ github.sha }}
           make_latest: ${{ needs.prepare.outputs.is_release == 'true' && 'true' || 'false' }}
@@ -394,15 +399,22 @@ jobs:
         run: |
           set -euo pipefail
           artifact="dist/typescript-sdk/flamedb-typescript-sdk-$VERSION.tgz"
-          published=$(npm view "flamedb-typescript-sdk@$VERSION" dist.integrity 2>/dev/null || true)
-          if [[ -n "$published" ]]; then
-            expected="sha512-$(openssl dgst -sha512 -binary "$artifact" | openssl base64 -A)"
-            test "$published" = "$expected"
-          elif ! npm publish "$artifact" --access public --tag latest; then
+          expected="sha512-$(openssl dgst -sha512 -binary "$artifact" | openssl base64 -A)"
+          published=$(npm view "flamedb-typescript-sdk@$VERSION" dist.integrity --prefer-online 2>/dev/null || true)
+          if [[ -z "$published" ]] && ! npm publish "$artifact" --access public --tag latest; then
             test -n "$NPM_TOKEN"
             export NODE_AUTH_TOKEN="$NPM_TOKEN"
             export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/flamedb-npmrc"
             printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
             npm publish "$artifact" --access public --tag latest
           fi
-          test "$(npm view flamedb-typescript-sdk@latest version --prefer-online)" = "$VERSION"
+          for delay in 0 2 4 8 16 32; do
+            sleep "$delay"
+            published=$(npm view "flamedb-typescript-sdk@$VERSION" dist.integrity --prefer-online 2>/dev/null || true)
+            latest=$(npm view flamedb-typescript-sdk@latest version --prefer-online 2>/dev/null || true)
+            if [[ "$published" == "$expected" && "$latest" == "$VERSION" ]]; then
+              exit 0
+            fi
+          done
+          echo 'npm registry did not return the expected package integrity and latest tag' >&2
+          exit 1
