@@ -14,6 +14,7 @@ let flamedb: ReturnType<typeof Bun.spawn>;
 let client: FlameDB;
 let origin: string;
 let dbPort: number;
+type TestKey = { name: string; key: string; permissions: string[] };
 
 async function unusedPort() {
   const listener = createServer();
@@ -36,27 +37,31 @@ async function eventually(check: () => Promise<unknown>) {
   throw last;
 }
 
-beforeAll(async () => {
+async function startDatabase(name: string, port: number, keys: TestKey[]) {
   const binary = process.env.FLAMEDB_TEST_BINARY;
   if (!binary) throw new Error('Set FLAMEDB_TEST_BINARY to a FlameDB binary.');
+  const config = join(directory, `${name}.yml`);
+  await writeFile(config, JSON.stringify({
+    server: { host: '127.0.0.1', port, data_path: join(directory, name) },
+    auth: { enabled: true, internal_key: 'internal-test-key', keys },
+    cluster: { enabled: false }
+  }));
+  return Bun.spawn([binary, config], { stdout: 'ignore', stderr: 'inherit' });
+}
+
+beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), 'flamedb-dashboard-'));
   dbPort = await unusedPort();
   const webPort = await unusedPort();
-  const config = join(directory, 'config.yml');
-  await writeFile(config, JSON.stringify({
-    server: { host: '127.0.0.1', port: dbPort, data_path: join(directory, 'db') },
-    auth: { enabled: true, internal_key: 'internal-test-key', keys: [
-      { name: 'Viewer', key: 'read-test-key', permissions: ['read'] },
-      { name: 'Operator', key: 'write-test-key', permissions: ['read', 'write'] }
-    ] },
-    cluster: { enabled: false }
-  }));
-  flamedb = Bun.spawn([binary, config], { stdout: 'ignore', stderr: 'inherit' });
+  flamedb = await startDatabase('db', dbPort, [
+    { name: 'Viewer', key: 'read-test-key', permissions: ['read'] },
+    { name: 'Operator', key: 'write-test-key', permissions: ['read', 'write'] }
+  ]);
   client = new FlameDB({ host: '127.0.0.1', port: dbPort, apiKey: 'write-test-key', timeout: 500 });
   await eventually(() => client.authInfo());
   origin = `http://127.0.0.1:${webPort}`;
   dashboard = Bun.spawn([process.execPath, 'build/index.js'], {
-    env: { ...process.env, FLAMEDB_HOST: '127.0.0.1', FLAMEDB_PORT: String(dbPort), FLAMEDB_TLS: 'false',
+    env: { ...process.env, FLAMEDB_HOST: 'unused-login-default.invalid', FLAMEDB_PORT: '9876', FLAMEDB_TLS: 'true',
       HOST: '127.0.0.1', PORT: String(webPort), ORIGIN: origin },
     stdout: 'ignore',
     stderr: 'inherit'
@@ -81,8 +86,12 @@ function post(action: string, fields: Record<string, string>, cookie = '', reque
   });
 }
 
-async function login(apiKey: string) {
-  const response = await post('login', { apiKey });
+function loginFields(apiKey: string, port = dbPort) {
+  return { apiKey, host: '127.0.0.1', port: String(port), tls: 'off' };
+}
+
+async function login(apiKey: string, port = dbPort) {
+  const response = await post('login', loginFields(apiKey, port));
   expect(response.status).toBe(303);
   const cookie = response.headers.get('set-cookie')!;
   expect(cookie).toContain('HttpOnly');
@@ -109,8 +118,8 @@ async function action(name: string, fields: Record<string, string>, cookie: stri
 
 test('real Bun dashboard enforces API key roles and manages events, boards and metric resets', async () => {
   expect(await get('/', '')).toContain('Connect to FlameDB');
-  expect((await post('login', { apiKey: 'incorrect' })).status).toBe(401);
-  expect((await post('login', { apiKey: 'internal-test-key' })).status).toBe(401);
+  expect((await post('login', loginFields('incorrect'))).status).toBe(401);
+  expect((await post('login', loginFields('internal-test-key'))).status).toBe(401);
 
   await client.write(metric, 5, { timestampNs: stamp, tags: { player: 'Alex' }, leaderboardEntity: 'Alex', leaderboardEntities: { season: 'Alex' } });
   await client.write(metric, 8, { timestampNs: stamp + 1n, tags: { player: 'Alex' } });
@@ -250,4 +259,57 @@ test('filtered dashboard deletion subtracts linked scores on every affected boar
   expect(await client.getScore(metric, 'Alex')).toBe(3);
   expect(await client.getScore(metric, 'Clan', { board: 'season' })).toBe(3);
   expect((await client.get(metric)).events?.map((row) => row.value)).toEqual([3]);
+}, 25_000);
+
+test('one dashboard keeps independent connections and permissions for two FlameDB instances', async () => {
+  expect(await get('/', '')).not.toContain('unused-login-default.invalid');
+  expect((await post('login', { apiKey: 'write-test-key', tls: 'off' })).status).toBe(400);
+  const missingTLS = await post('login', { ...loginFields('write-test-key'), tls: '' });
+  expect(missingTLS.status).toBe(400);
+  expect(await missingTLS.text()).toContain('Choose whether to use TLS');
+  const wrongHost = await post('login', { ...loginFields('wrong-test-key'), host: 'http://127.0.0.1/path' });
+  expect(wrongHost.status).toBe(400);
+  const html = await wrongHost.text();
+  expect(html).toContain('Enter a hostname or IP address.');
+  expect(html).toContain('http://127.0.0.1/path');
+  expect(html).not.toContain('wrong-test-key');
+  expect((await post('login', loginFields('write-test-key', 65536))).status).toBe(400);
+
+  const port = await unusedPort();
+  const secondary = await startDatabase('second-db', port, [
+    { name: 'Second Viewer', key: 'write-test-key', permissions: ['read'] },
+    { name: 'Second Operator', key: 'second-write-test-key', permissions: ['read', 'write'] }
+  ]);
+  const second = new FlameDB({ host: '127.0.0.1', port, apiKey: 'second-write-test-key', timeout: 500 });
+  try {
+    await eventually(() => second.authInfo());
+    await client.write('first:only', 11);
+    await second.write('second:only', 22);
+    const firstCookie = await login('write-test-key');
+    const secondViewer = await login('write-test-key', port);
+    const firstPage = await get('/', firstCookie);
+    expect(firstPage).toContain(`127.0.0.1:${dbPort}`);
+    expect(firstPage).toContain('Read / write');
+    expect(firstPage).toContain('first:only');
+    expect(firstPage).not.toContain('second:only');
+
+    const secondPage = await get('/', secondViewer);
+    expect(secondPage).toContain(`127.0.0.1:${port}`);
+    expect(secondPage).toContain('Second Viewer');
+    expect(secondPage).toContain('Read only');
+    expect(secondPage).toContain('second:only');
+    expect(secondPage).not.toContain('first:only');
+    expect((await action('addEvent', { metric: 'second:only', value: '55' }, secondViewer)).status).toBe(403);
+
+    const secondWriter = await login('second-write-test-key', port);
+    expect((await action('addEvent', { metric: 'second:edited', value: '66' }, secondWriter)).type).toBe('success');
+    expect((await second.get('second:edited')).events?.[0].value).toBe(66);
+    expect(await client.get('second:edited')).toEqual({});
+    expect((await post('logout', {}, secondWriter)).status).toBe(303);
+    expect(await get('/', firstCookie)).toContain('first:only');
+  } finally {
+    second.disconnect();
+    secondary.kill();
+    await secondary.exited;
+  }
 }, 25_000);

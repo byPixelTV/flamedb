@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
-import { closeSession, connect, connectionLabel, findSession, LoginError, sessionCookie, sessionSeconds, type DeleteResult, type Session } from '../lib/server/session';
-import { boardName, entityName, field, filters, finiteNumber, identifier, InputError, isoNanoseconds, metricName, parseTimestamp, tagsFromLines } from '../lib/server/input';
+import { closeSession, connect, findSession, LoginError, sessionCookie, sessionSeconds, type DeleteResult, type Session } from '../lib/server/session';
+import { boardName, endpointHost, endpointPort, entityName, field, filters, finiteNumber, identifier, InputError, isoNanoseconds, metricName, parseTimestamp, tagsFromLines } from '../lib/server/input';
 import type { Actions, PageServerLoad } from './$types';
 
 const pageSize = 25;
@@ -13,8 +13,7 @@ function currentSession({ cookies }: RequestEvent) {
 export const load: PageServerLoad = async (event) => {
   event.setHeaders({ 'cache-control': 'private, no-store' });
   const session = currentSession(event);
-  const server = connectionLabel();
-  if (!session) return { user: null, server };
+  if (!session) return { user: null };
 
   const params = event.url.searchParams;
   const tab = params.get('view') === 'leaderboard' ? 'leaderboard' : 'events';
@@ -30,7 +29,7 @@ export const load: PageServerLoad = async (event) => {
   let metrics: string[] = [];
   let metric = params.get('metric') ?? '';
   const requestedBoard = params.get('board') ?? '';
-  const empty = { user, server, tab, page, inputs, requestedBoard };
+  const empty = { user, server: session.server, tab, page, inputs, requestedBoard };
   try {
     metrics = (await session.client.listMetrics()).sort((a, b) => a.localeCompare(b));
     metric ||= metrics[0] ?? '';
@@ -107,17 +106,24 @@ function deletionMessage(result: DeleteResult) {
 export const actions: Actions = {
   login: async (event) => {
     if (currentSession(event)) redirect(303, '/');
-    const apiKey = field(await event.request.formData(), 'apiKey').trim();
+    const form = await event.request.formData();
+    const connection = { host: field(form, 'host').trim(), port: field(form, 'port').trim(), tls: field(form, 'tls') };
+    const apiKey = field(form, 'apiKey').trim();
     if (!apiKey || /[\x00-\x1f]/.test(apiKey) || Buffer.byteLength(apiKey) > 4000) {
-      return fail(400, { error: 'Enter a valid FlameDB API key.' });
+      return fail(400, { connection, error: 'Enter a valid FlameDB API key.' });
+    }
+    if (connection.tls !== 'on' && connection.tls !== 'off') {
+      return fail(400, { connection, error: 'Choose whether to use TLS for the FlameDB connection.' });
     }
     try {
-      const id = await connect(apiKey);
+      const { host, port, tls } = connection;
+      const id = await connect({ host: endpointHost(host), port: endpointPort(port), tls: tls === 'on' }, apiKey);
       event.cookies.set(sessionCookie, id, {
         path: '/', httpOnly: true, secure: event.url.protocol === 'https:', sameSite: 'strict', maxAge: sessionSeconds
       });
     } catch (error) {
-      return fail(401, { error: error instanceof LoginError ? error.message : 'Unable to connect to FlameDB.' });
+      if (error instanceof InputError) return fail(400, { connection, error: error.message });
+      return fail(401, { connection, error: error instanceof LoginError ? error.message : 'Unable to connect to FlameDB.' });
     }
     redirect(303, '/');
   },

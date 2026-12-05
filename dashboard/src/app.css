@@ -91,11 +91,10 @@ label > :is(input, select, textarea) { margin-top: 6px; font-weight: 400; }
   background-image: linear-gradient(0deg, #161617 2%, transparent 42%, #161617 95%), repeating-linear-gradient(90deg, transparent 0 35px, #ffffff08 35px 36px), repeating-linear-gradient(0deg, transparent 0 35px, #ffffff08 35px 36px);
 }
 .login-aside .brand-icon { color: #171717; background: white; }
-.login-aside .brand small, .login-aside p, .login-target { color: #b3b3bd; }
+.login-aside .brand small, .login-aside p { color: #b3b3bd; }
 .login-intro { max-width: 430px; margin: auto 0; }
 .login-intro h1 { margin-top: 26px; font-size: clamp(32px, 5vw, 55px); }
 .login-intro p { margin-top: 16px; font-size: 16px; max-width: 340px; }
-.login-target { display: flex; align-items: center; gap: 9px; font-size: 13px; overflow-wrap: anywhere; }
 .login-art { position: relative; height: 132px; width: 235px; color: #dddde0; }
 .art-panel { position: absolute; width: 210px; height: 117px; border: 1px solid #ffffff24; border-radius: 13px; }
 .art-panel-front { bottom: 0; left: 0; display: flex; flex-direction: column; gap: 12px; padding: 15px; background: #202022; box-shadow: 0 12px 30px #0005; }
@@ -108,7 +107,9 @@ label > :is(input, select, textarea) { margin-top: 6px; font-weight: 400; }
 .login-key { display: grid; width: 45px; height: 45px; place-items: center; border: 1px solid var(--border); border-radius: 11px; background: var(--subtle); margin-bottom: 20px; }
 .login-form h2 { font-size: 27px; letter-spacing: -.045em; }
 .login-form > p:first-of-type { margin: 7px 0 25px; }
-.login-form input { margin-top: 7px; min-height: 42px; }
+.login-form :is(input, select) { margin-top: 7px; min-height: 42px; }
+.login-endpoint { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 10px; }
+.login-transport { display: block; margin: 12px 0; }
 .login-form .connect { width: 100%; margin-top: 12px; min-height: 42px; }
 .login-form .notice { margin-top: 12px; margin-bottom: 0; }
 .login-note { display: flex; gap: 7px; align-items: center; justify-content: center; margin-top: 18px; font-size: 12px; color: var(--muted); }
@@ -220,7 +221,6 @@ dialog::backdrop { background: var(--backdrop); }
 @media (max-width: 680px) {
   .login-layout { grid-template-columns: 1fr; min-height: 100dvh; }
   .login-aside { padding: 22px; gap: 12px; border-right: 0; }
-  .login-target { font-size: 12px; }
   .login-intro { display: none; }
   .login-main { align-self: start; padding: 35px 24px; }
   .workspace { display: block; }

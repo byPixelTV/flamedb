@@ -28,6 +28,7 @@
   let retainedPreview = $state<Preview>();
   let retainedBulkPreview = $state<BulkPreview>();
   let message = $derived(form && 'message' in form ? form.message : undefined);
+  let connection = $derived(form && 'connection' in form ? form.connection : undefined);
   let issue = $derived(form && 'error' in form ? form.error : undefined);
   let unmappedEvents = $derived(form && 'unmappedEvents' in form ? form.unmappedEvents : undefined);
   let newPreview = $derived(form && 'preview' in form ? form.preview : undefined);
@@ -123,16 +124,30 @@
         <h1>FlameDB console</h1>
         <p>Browse events, manage leaderboards, and maintain your metrics from one workspace.</p>
       </div>
-      <div class="login-target"><Database size={16} /><span>{data.server}</span></div>
     </section>
     <main class="login-main">
       <div class="login-theme"><ThemeToggle /></div>
-      <form class="login-form" method="POST" action="?/login" use:enhance={save}>
+      <form class="login-form" method="POST" action="?/login" autocomplete="off" use:enhance={save}>
         <span class="login-key"><KeyRound size={22} strokeWidth={1.7} /></span>
         <h2>Connect to FlameDB</h2>
-        <p class="muted">Sign in with an API key to open the dashboard.</p>
+        <p class="muted">Enter the connection details and API key for your FlameDB server.</p>
+        <div class="login-endpoint">
+          <label>Server address
+            <input name="host" value={connection?.host ?? ''} maxlength="253" placeholder="e.g. 127.0.0.1" autocapitalize="off" spellcheck="false" required />
+          </label>
+          <label>TCP port
+            <input name="port" value={connection?.port ?? ''} inputmode="numeric" pattern={'[0-9]{1,5}'} maxlength="5" placeholder="e.g. 7777" required />
+          </label>
+        </div>
+        <label class="login-transport">Encryption
+          <select name="tls" value={connection?.tls ?? ''} required>
+            <option value="" disabled>Select encryption</option>
+            <option value="on">TLS</option>
+            <option value="off">No TLS</option>
+          </select>
+        </label>
         <label for="api-key">API key</label>
-        <input id="api-key" name="apiKey" type="password" maxlength="4000" placeholder="Enter your API key" autocomplete="current-password" required />
+        <input id="api-key" name="apiKey" type="password" maxlength="4000" placeholder="Enter your API key" required />
         {#if issue}<div class="notice error" role="alert"><CircleAlert size={16} />{issue}</div>{/if}
         <button class="button primary connect" disabled={busy}>{busy ? 'Connecting…' : 'Connect'} <ArrowRight size={17} /></button>
         <p class="login-note"><ShieldCheck size={16} /> Your API key determines your access.</p>

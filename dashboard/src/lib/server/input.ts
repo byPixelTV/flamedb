@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 const maxTimestamp = 9_223_372_036_854_775_807n;
 const reservedMetrics = new Set(['idx', 'lb', 'lb-entity', 'card', 'card-count', 'repl-applied', 'repl-outbox']);
 
@@ -6,6 +8,25 @@ export class InputError extends Error {}
 export function field(form: FormData, name: string): string {
   const value = form.get(name);
   return typeof value === 'string' ? value : '';
+}
+
+export function endpointHost(value: string) {
+  if (value.startsWith('[') && value.endsWith(']') && isIP(value.slice(1, -1)) === 6) {
+    return value.slice(1, -1);
+  }
+  const labels = value.replace(/\.$/, '').split('.');
+  if (isIP(value) || (value.length <= 253 && labels.every((label) => /^[a-z\d_](?:[a-z\d_-]{0,61}[a-z\d_])?$/i.test(label)))) {
+    return value;
+  }
+  throw new InputError('Enter a hostname or IP address. Enter the port separately.');
+}
+
+export function endpointPort(value: string) {
+  const port = Number(value);
+  if (!/^\d{1,5}$/.test(value) || port < 1 || port > 65535) {
+    throw new InputError('Enter a TCP port from 1 to 65535.');
+  }
+  return port;
 }
 
 export function identifier(value: string, label: string) {

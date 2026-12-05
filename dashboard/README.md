@@ -1,10 +1,10 @@
 # FlameDB Dashboard
 
-The Bun and SvelteKit dashboard manages event data and all-time leaderboards on one configured FlameDB cluster. It requires a FlameDB build with `AUTH_INFO`, `BOARDS`, `SET_EVENT`, and `DELETE … RESET` support.
+The Bun and SvelteKit dashboard manages event data and all-time leaderboards on the FlameDB instance or cluster selected at sign-in. It requires a FlameDB build with `AUTH_INFO`, `BOARDS`, `SET_EVENT`, and `DELETE … RESET` support.
 
 ## Run locally
 
-Start FlameDB with authentication enabled and a regular API key with `read` or `read, write` permissions. The default destination is `127.0.0.1:7777`.
+Start FlameDB with authentication enabled and a regular API key with `read` or `read, write` permissions.
 
 ```sh
 cd dashboard
@@ -16,18 +16,20 @@ For production, run `bun run build` then `bun run start`. The built app listens 
 
 ## FlameDB server address
 
-For local use, copy [`.env.example`](.env.example) to `dashboard/.env` and set `FLAMEDB_HOST` to the hostname or IP and `FLAMEDB_PORT` to the FlameDB TCP port. Restart the dashboard after changing the file. The sign-in screen shows the configured endpoint.
+Enter the hostname or IP, TCP port, encryption mode, and API key on the sign-in screen. The fields start empty for each new sign-in. Select **TLS** when the FlameDB server uses TLS or **No TLS** for an unencrypted connection. The session uses the selected server for all reads and writes. Sign out to connect to another instance.
 
-For Docker, set those same variables on the dashboard container with `-e FLAMEDB_HOST=… -e FLAMEDB_PORT=…` or with Compose's `environment`. Use the hostname reachable from inside the container. For FlameDB on a Docker Desktop host, use `host.docker.internal` and make sure FlameDB listens on an address the container can reach.
+Run the dashboard where access to the login is restricted to trusted users, such as a VPN. The hostname or IP must be reachable from the dashboard process. Loopback, LAN, and VPN addresses such as Tailscale IPs are accepted. For FlameDB on a Docker Desktop host, enter `host.docker.internal` and make sure FlameDB listens on an address the container can reach.
+
+Set `ORIGIN` to the dashboard address you open in the browser, including the scheme and non-default port. Copy [`.env.example`](.env.example) to `dashboard/.env` for local configuration.
 
 ## Docker
 
-From the repository root, build and run the dashboard. The example uses a Docker network where the FlameDB container is accessible as `flamedb`.
+From the repository root, build and run the dashboard. The example uses a Docker network where the FlameDB container is accessible as `flamedb`. Enter that hostname and the FlameDB TCP port when signing in.
 
 ```sh
 docker build -f dashboard/Dockerfile -t flamedb-dashboard:local .
 docker run --rm --network flamedb -p 127.0.0.1:3000:3000 \
-  -e FLAMEDB_HOST=flamedb -e FLAMEDB_PORT=7777 -e ORIGIN=http://localhost:3000 \
+  -e ORIGIN=http://localhost:3000 \
   flamedb-dashboard:local
 ```
 
@@ -35,15 +37,11 @@ Releases publish a companion image to `ghcr.io/bypixeltv/flamedb-dashboard`. The
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `FLAMEDB_HOST` | Configured FlameDB hostname or IP address | `127.0.0.1` |
-| `FLAMEDB_PORT` | FlameDB TCP port | `7777` |
-| `FLAMEDB_TLS` | Set to `true` for a TLS-enabled FlameDB endpoint | `false` |
-| `FLAMEDB_TLS_CA` | Optional trusted CA certificate in PEM format for FlameDB TLS | Default trust store |
-| `FLAMEDB_TLS_SERVER_NAME` | Optional TLS server name to verify when connecting through another address | FlameDB host |
+| `FLAMEDB_TLS_CA` | Optional trusted CA certificate in PEM format for TLS connections | Default trust store |
 | `ORIGIN` | Browser-facing origin, such as `https://dashboard.example.com` behind a reverse proxy | Inferred from the request |
 | `HOST`, `PORT` | Dashboard bind address and HTTP port | `0.0.0.0`, `3000` |
 
-Use an HTTPS reverse proxy for remote browser access and set `ORIGIN` to the public HTTPS address. API keys stay in the dashboard process and the browser receives an HTTP-only session cookie. Sessions expire after eight hours or on restart. Run one dashboard replica or route each session consistently to the same replica. The dashboard accepts user keys with read permission and rejects internal keys and servers with authentication disabled.
+When using an HTTPS reverse proxy, set `ORIGIN` to its browser-facing HTTPS address. API keys stay in the dashboard process after sign-in and the browser receives an HTTP-only session cookie. Sessions expire after eight hours or on restart. Run one dashboard replica or route each session consistently to the same replica. The dashboard accepts user keys with read permission and rejects internal keys and servers with authentication disabled.
 
 ## Data operations
 

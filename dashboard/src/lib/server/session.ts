@@ -7,6 +7,8 @@ export type { DeleteResult } from '../../../../pkg/typescript/src/index';
 export const sessionCookie = 'flamedb_session';
 export const sessionSeconds = 8 * 60 * 60;
 
+export type Endpoint = { host: string; port: number; tls: boolean };
+
 export type Preview = {
   token: string;
   expires: number;
@@ -14,6 +16,7 @@ export type Preview = {
 
 export type Session = {
   client: FlameDB;
+  server: string;
   name: string;
   canWrite: boolean;
   expires: number;
@@ -22,10 +25,6 @@ export type Session = {
 
 const sessions = new Map<string, Session>();
 const maxSessions = 128;
-
-export function connectionLabel() {
-  return `${env.FLAMEDB_HOST || '127.0.0.1'}:${env.FLAMEDB_PORT || '7777'}`;
-}
 
 export function findSession(id?: string) {
   if (!id) return;
@@ -48,19 +47,14 @@ setInterval(expireSessions, 60_000).unref();
 
 export class LoginError extends Error {}
 
-export async function connect(apiKey: string) {
-  const port = Number(env.FLAMEDB_PORT || '7777');
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new LoginError('The configured FlameDB port is invalid.');
+export async function connect({ host, port, tls }: Endpoint, apiKey: string) {
+  const server = `${host.includes(':') ? `[${host}]` : host}:${port}`;
   const client = new FlameDB({
-    host: env.FLAMEDB_HOST || '127.0.0.1',
-    port,
-    apiKey,
+    host, port, apiKey,
     timeout: 20_000,
     pipelineSize: 8,
     readConnections: 2,
-    tls: env.FLAMEDB_TLS === 'true'
-      ? { ca: env.FLAMEDB_TLS_CA, servername: env.FLAMEDB_TLS_SERVER_NAME }
-      : undefined
+    tls: tls ? { ca: env.FLAMEDB_TLS_CA } : undefined
   });
   try {
     let identity: AuthInfo;
@@ -70,7 +64,7 @@ export async function connect(apiKey: string) {
       const message = error instanceof Error ? error.message : '';
       if (message.startsWith('Auth failed:')) throw new LoginError('That API key was rejected.');
       if (message.includes('unknown command')) throw new LoginError('This FlameDB server needs dashboard protocol support.');
-      throw new LoginError('Unable to connect to the configured FlameDB server.');
+      throw new LoginError(`Unable to connect to FlameDB at ${server}. Check the address, port and TLS setting.`);
     }
 
     if (!identity.auth_enabled || identity.internal || !identity.read || typeof identity.write !== 'boolean') {
@@ -81,6 +75,7 @@ export async function connect(apiKey: string) {
     const id = randomUUID();
     sessions.set(id, {
       client,
+      server,
       name: identity.name || 'FlameDB user',
       canWrite: identity.write,
       expires: Date.now() + sessionSeconds * 1000
