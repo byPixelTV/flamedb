@@ -1,6 +1,6 @@
 module github.com/byPixelTV/flamedb
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/cockroachdb/pebble v1.1.5
