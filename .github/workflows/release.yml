@@ -21,7 +21,7 @@ env:
 
 jobs:
   prepare:
-    runs-on: selfhosted
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       release_tag: ${{ steps.version.outputs.release_tag }}
@@ -117,7 +117,7 @@ jobs:
 
   build:
     needs: prepare
-    runs-on: selfhosted
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: true
       matrix:
@@ -174,7 +174,7 @@ jobs:
 
   docker:
     needs: [prepare, build_sdks]
-    runs-on: selfhosted
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -331,7 +331,7 @@ jobs:
 
   release:
     needs: [prepare, docker]
-    runs-on: selfhosted
+    runs-on: ubuntu-latest
     steps:
       - name: Set release artifact directory
         shell: bash
