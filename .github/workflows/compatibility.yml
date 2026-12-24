@@ -47,6 +47,12 @@ jobs:
       - name: Install the locked TypeScript toolchain
         working-directory: pkg/typescript
         run: npm ci
+      - name: Verify the Rust SDK
+        working-directory: pkg/rust
+        run: |
+          cargo +stable fmt --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+          cargo +stable test --locked
       - name: Server and database integration with race detector
         run: node internal/compat/check-release.cjs
       - name: Static analysis and SDK regressions

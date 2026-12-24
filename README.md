@@ -139,6 +139,7 @@ Use `config2.yml`, `config3.yml`, `config4.yml` as templates. Set each node's:
 - Go: `go get github.com/byPixelTV/flamedb/pkg/go`
 - TypeScript: `npm install flamedb-typescript-sdk`
 - Kotlin: `implementation("dev.bypixelc:flamedb-kotlin-sdk:<version>")`
+- Rust: `cargo add flamedb` ([usage and publishing setup](pkg/rust/README.md))
 
 ## Protocol (tiny example)
 
@@ -223,6 +224,10 @@ LEADERBOARD smp:kills
 
 Existing names without colons retain their storage format and need no migration.
 Namespaced identifiers require the updated server and SDKs on all participating nodes.
+
+## License
+
+FlameDB is licensed under the [MIT License](LICENSE).
 
 ## Contact
 If you find bugs/exploits that have to be disclosed privately, please write me an email: contact@bypixel.dev or open a ticket on my Discord server: https://discord.gg/yVp7Qvhj9k

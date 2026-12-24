@@ -13,7 +13,7 @@ const env = {
 for (const key of ['FLAMEDB_REFERENCE_BINARY','FLAMEDB_PEBBLE_BINARY']) {
   if (!fs.existsSync(env[key])) throw new Error(`Missing ${key}: ${env[key]}`);
 }
-const requiredTests = ['TestFrozenLegacySDKsAgainstPebble','TestFrozenRawEventSDKBaselineLimitation','TestFrozenMissingMetricResultShapesAgainstPebble','TestAdditiveRankingSDKsAgainstPebble'];
+const requiredTests = ['TestFrozenLegacySDKsAgainstPebble','TestFrozenRawEventSDKBaselineLimitation','TestFrozenMissingMetricResultShapesAgainstPebble','TestAdditiveRankingSDKsAgainstPebble','TestRustSDKAgainstPebble'];
 const result = spawnSync('go',['test','./internal/compat','-run',`(${requiredTests.join('|')})`,'-count=1','-v','-timeout=8m'],{cwd:root,env,encoding:'utf8',maxBuffer:8*1024*1024,timeout:540000});
 const output = (result.stdout || '')+(result.stderr || '');
 if (Buffer.byteLength(output)>8*1024*1024) throw new Error('SDK integration output exceeds 8 MiB');

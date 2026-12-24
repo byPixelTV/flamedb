@@ -1,0 +1,21 @@
+[package]
+name = "flamedb"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Async Rust client for the FlameDB time-series and event database"
+license = "MIT"
+repository = "https://github.com/byPixelTV/flamedb"
+readme = "README.md"
+keywords = ["flamedb", "database", "timeseries", "leaderboard"]
+categories = ["database"]
+include = ["/src/**", "/tests/**", "/README.md", "/LICENSE"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "net", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

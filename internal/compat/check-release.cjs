@@ -9,7 +9,7 @@ for(const key of ['FLAMEDB_REFERENCE_BINARY','FLAMEDB_PEBBLE_BINARY']) {
 const required=[
   'TestFrozenReferenceDifferentialTCP','TestFrozenLegacySDKsAgainstPebble',
   'TestFrozenRawEventSDKBaselineLimitation','TestFrozenMissingMetricResultShapesAgainstPebble',
-  'TestAdditiveRankingSDKsAgainstPebble','TestPebbleTCPLeaderboardBatch128',
+  'TestAdditiveRankingSDKsAgainstPebble','TestRustSDKAgainstPebble','TestPebbleTCPLeaderboardBatch128',
   'TestPebbleBatchScoresHistoryAndReopen','TestGroupedWireReadsLargeHistoryWithReadonlyKey',
   'TestTwoNodeQuorumAndForwardedBatch','TestPebbleOnlyConfiguration',
   'TestPebbleTLSWithUnchangedAuthAndCommands',

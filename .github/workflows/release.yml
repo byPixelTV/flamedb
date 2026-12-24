@@ -296,6 +296,12 @@ jobs:
         env:
           FLAMEDB_SDK_VERSION: ${{ needs.prepare.outputs.version }}
 
+      - name: Verify and package Rust SDK
+        working-directory: pkg/rust
+        run: |
+          cargo +stable test --locked
+          cargo +stable package --locked
+
   publish_kotlin:
     needs: [prepare, build_sdks]
     runs-on: ubuntu-latest
@@ -446,3 +452,44 @@ jobs:
           done
           echo 'npm registry did not return the expected package integrity and latest tag' >&2
           exit 1
+
+  publish_rust:
+    if: needs.prepare.outputs.is_release == 'true' && github.repository == 'byPixelTV/flamedb'
+    needs: [prepare, release]
+    runs-on: ubuntu-latest
+    environment: crates-io
+    timeout-minutes: 15
+    concurrency: crates-io-${{ github.ref }}
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: pkg/rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set the Rust SDK version
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cargo +stable fetch --locked
+          sed -i "s/^version = .*/version = \"$VERSION\"/" Cargo.toml
+          cargo +stable update --workspace --offline
+
+      - name: Verify crate without publishing
+        if: env.DRY_RUN == 'true'
+        run: cargo +stable package --locked --allow-dirty
+
+      - name: Authenticate to crates.io via OIDC
+        if: env.DRY_RUN != 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: crates_io
+
+      - name: Publish Rust SDK
+        if: env.DRY_RUN != 'true'
+        run: cargo +stable publish --locked --allow-dirty
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates_io.outputs.token }}
